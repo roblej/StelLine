@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: server
+  config:
+    import: optional:file:.env[.properties]
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+stelline:
+  naver:
+    client-id: ${NAVER_CLIENT_ID:}
+    client-secret: ${NAVER_CLIENT_SECRET:}
+    search-url: https://naverapihub.apigw.ntruss.com/search/v1/cafearticle
+    target-cafe-url: https://cafe.naver.com/tteokbokk1
+    display: 100
