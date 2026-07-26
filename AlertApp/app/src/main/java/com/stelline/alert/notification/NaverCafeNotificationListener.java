@@ -42,6 +42,18 @@ public final class NaverCafeNotificationListener extends NotificationListenerSer
         try {
             JSONObject payload = NotificationPayloadFactory.create(statusBarNotification);
             FILE_EXECUTOR.execute(() -> {
+                NotificationWebhookClient.DeliveryResult delivery;
+                if (payload.optBoolean("isGroupSummary")) {
+                    delivery = NotificationWebhookClient.DeliveryResult.skipped(
+                            "묶음 알림 요약은 중복 검색을 막기 위해 전송하지 않습니다."
+                    );
+                } else {
+                    delivery = NotificationWebhookClient.send(
+                            settings.serverBaseUrl,
+                            payload
+                    );
+                }
+                addDeliveryResult(payload, delivery);
                 NotificationLogStore.append(getApplicationContext(), payload);
                 Intent updated = new Intent(ACTION_LOG_UPDATED);
                 updated.setPackage(getPackageName());
@@ -49,6 +61,22 @@ public final class NaverCafeNotificationListener extends NotificationListenerSer
             });
         } catch (Exception exception) {
             Log.e(TAG, "Failed to capture notification", exception);
+        }
+    }
+
+    private void addDeliveryResult(
+            JSONObject payload,
+            NotificationWebhookClient.DeliveryResult delivery
+    ) {
+        try {
+            payload.put("deliveryStatus", delivery.status);
+            if (delivery.httpStatus > 0) {
+                payload.put("deliveryHttpStatus", delivery.httpStatus);
+            }
+            payload.put("deliveryMessage", delivery.message);
+            payload.put("deliveryFinishedAtEpochMillis", System.currentTimeMillis());
+        } catch (Exception exception) {
+            Log.e(TAG, "Failed to attach delivery result", exception);
         }
     }
 }

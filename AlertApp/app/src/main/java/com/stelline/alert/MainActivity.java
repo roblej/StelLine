@@ -38,6 +38,7 @@ public final class MainActivity extends Activity {
     private EditText sourcePackagesInput;
     private EditText cafeKeywordInput;
     private EditText authorKeywordInput;
+    private EditText serverBaseUrlInput;
     private TextView emptyLogs;
     private LinearLayout logContainer;
     private boolean receiverRegistered;
@@ -88,6 +89,7 @@ public final class MainActivity extends Activity {
         sourcePackagesInput = findViewById(R.id.source_packages_input);
         cafeKeywordInput = findViewById(R.id.cafe_keyword_input);
         authorKeywordInput = findViewById(R.id.author_keyword_input);
+        serverBaseUrlInput = findViewById(R.id.server_base_url_input);
         emptyLogs = findViewById(R.id.empty_logs);
         logContainer = findViewById(R.id.log_container);
     }
@@ -109,6 +111,7 @@ public final class MainActivity extends Activity {
         sourcePackagesInput.setText(settings.sourcePackages);
         cafeKeywordInput.setText(settings.cafeKeyword);
         authorKeywordInput.setText(settings.authorKeyword);
+        serverBaseUrlInput.setText(settings.serverBaseUrl);
     }
 
     private void saveSettings() {
@@ -121,7 +124,8 @@ public final class MainActivity extends Activity {
         CollectorPreferences.Settings settings = new CollectorPreferences.Settings(
                 sourcePackages,
                 cafeKeywordInput.getText().toString(),
-                authorKeywordInput.getText().toString()
+                authorKeywordInput.getText().toString(),
+                serverBaseUrlInput.getText().toString()
         );
         CollectorPreferences.save(this, settings);
         Toast.makeText(this, R.string.filter_saved, Toast.LENGTH_SHORT).show();
@@ -189,6 +193,7 @@ public final class MainActivity extends Activity {
 
         String title = payload.optString("title");
         String text = payload.optString("text");
+        String deliveryStatus = payload.optString("deliveryStatus", "UNKNOWN");
         if (TextUtils.isEmpty(title)) {
             title = getString(R.string.no_title);
         }
@@ -198,7 +203,9 @@ public final class MainActivity extends Activity {
                 + title
                 + (TextUtils.isEmpty(text) ? "" : "\n" + text)
                 + "\n"
-                + payload.optString("sourcePackage");
+                + payload.optString("sourcePackage")
+                + "\n전송: "
+                + deliveryStatus;
     }
 
     private void showPayload(JSONObject payload) {

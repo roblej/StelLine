@@ -15,5 +15,5 @@ stelline:
     client-id: ${NAVER_CLIENT_ID:}
     client-secret: ${NAVER_CLIENT_SECRET:}
     search-url: https://naverapihub.apigw.ntruss.com/search/v1/cafearticle
-    target-cafe-url: https://cafe.naver.com/tteokbokk1
+    target-cafe-url: ${NAVER_TARGET_CAFE_URL:}
     display: 100
