@@ -8,6 +8,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.stelline.notification.exception.NotificationTitleExtractionException;
+import com.stelline.notice.exception.InvalidCafeArticleLinkException;
+import com.stelline.timeline.exception.InvalidTimelineEventPeriodException;
+import com.stelline.timeline.exception.TimelineEventNotFoundException;
+import com.stelline.timeline.exception.TimelineEventStateConflictException;
 
 import jakarta.validation.ConstraintViolationException;
 
@@ -53,6 +57,54 @@ public class ApiExceptionHandler {
                 "Notification title extraction failed",
                 exception.getMessage(),
                 "notification-title-extraction-failed"
+        );
+    }
+
+    @ExceptionHandler(InvalidCafeArticleLinkException.class)
+    ProblemDetail handleInvalidCafeArticleLink(
+            InvalidCafeArticleLinkException exception
+    ) {
+        return problem(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                "Cafe article ID extraction failed",
+                exception.getMessage(),
+                "cafe-article-id-extraction-failed"
+        );
+    }
+
+    @ExceptionHandler(TimelineEventNotFoundException.class)
+    ProblemDetail handleTimelineEventNotFound(
+            TimelineEventNotFoundException exception
+    ) {
+        return problem(
+                HttpStatus.NOT_FOUND,
+                "Timeline event not found",
+                exception.getMessage(),
+                "timeline-event-not-found"
+        );
+    }
+
+    @ExceptionHandler(TimelineEventStateConflictException.class)
+    ProblemDetail handleTimelineEventStateConflict(
+            TimelineEventStateConflictException exception
+    ) {
+        return problem(
+                HttpStatus.CONFLICT,
+                "Timeline event state conflict",
+                exception.getMessage(),
+                "timeline-event-state-conflict"
+        );
+    }
+
+    @ExceptionHandler(InvalidTimelineEventPeriodException.class)
+    ProblemDetail handleInvalidTimelineEventPeriod(
+            InvalidTimelineEventPeriodException exception
+    ) {
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "Invalid timeline event period",
+                exception.getMessage(),
+                "invalid-timeline-event-period"
         );
     }
 
