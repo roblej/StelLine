@@ -7,6 +7,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import com.stelline.notification.exception.NotificationTitleExtractionException;
+
 import jakarta.validation.ConstraintViolationException;
 
 @RestControllerAdvice
@@ -39,6 +41,18 @@ public class ApiExceptionHandler {
                 "Naver API request failed",
                 exception.getMessage(),
                 "naver-search-failed"
+        );
+    }
+
+    @ExceptionHandler(NotificationTitleExtractionException.class)
+    ProblemDetail handleNotificationTitleExtraction(
+            NotificationTitleExtractionException exception
+    ) {
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "Notification title extraction failed",
+                exception.getMessage(),
+                "notification-title-extraction-failed"
         );
     }
 

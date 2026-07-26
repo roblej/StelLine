@@ -6,11 +6,13 @@ import android.content.SharedPreferences;
 public final class CollectorPreferences {
 
     public static final String DEFAULT_SOURCE_PACKAGES = "com.nhn.android.navercafe";
+    public static final String DEFAULT_SERVER_BASE_URL = "http://127.0.0.1:8080";
 
     private static final String PREFERENCES_NAME = "collector_preferences";
     private static final String KEY_SOURCE_PACKAGES = "source_packages";
     private static final String KEY_CAFE_KEYWORD = "cafe_keyword";
     private static final String KEY_AUTHOR_KEYWORD = "author_keyword";
+    private static final String KEY_SERVER_BASE_URL = "server_base_url";
 
     private CollectorPreferences() {
     }
@@ -22,7 +24,8 @@ public final class CollectorPreferences {
         return new Settings(
                 preferences.getString(KEY_SOURCE_PACKAGES, DEFAULT_SOURCE_PACKAGES),
                 preferences.getString(KEY_CAFE_KEYWORD, ""),
-                preferences.getString(KEY_AUTHOR_KEYWORD, "")
+                preferences.getString(KEY_AUTHOR_KEYWORD, ""),
+                preferences.getString(KEY_SERVER_BASE_URL, DEFAULT_SERVER_BASE_URL)
         );
     }
 
@@ -32,6 +35,7 @@ public final class CollectorPreferences {
                 .putString(KEY_SOURCE_PACKAGES, settings.sourcePackages)
                 .putString(KEY_CAFE_KEYWORD, settings.cafeKeyword)
                 .putString(KEY_AUTHOR_KEYWORD, settings.authorKeyword)
+                .putString(KEY_SERVER_BASE_URL, settings.serverBaseUrl)
                 .apply();
     }
 
@@ -39,11 +43,18 @@ public final class CollectorPreferences {
         public final String sourcePackages;
         public final String cafeKeyword;
         public final String authorKeyword;
+        public final String serverBaseUrl;
 
-        public Settings(String sourcePackages, String cafeKeyword, String authorKeyword) {
+        public Settings(
+                String sourcePackages,
+                String cafeKeyword,
+                String authorKeyword,
+                String serverBaseUrl
+        ) {
             this.sourcePackages = normalize(sourcePackages, DEFAULT_SOURCE_PACKAGES);
             this.cafeKeyword = normalize(cafeKeyword, "");
             this.authorKeyword = normalize(authorKeyword, "");
+            this.serverBaseUrl = normalize(serverBaseUrl, DEFAULT_SERVER_BASE_URL);
         }
 
         private static String normalize(String value, String fallback) {

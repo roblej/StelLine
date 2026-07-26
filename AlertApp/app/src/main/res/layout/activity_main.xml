@@ -125,13 +125,31 @@
                     android:inputType="text"
                     android:singleLine="true" />
 
+                <EditText
+                    android:id="@+id/server_base_url_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:hint="@string/server_base_url_hint"
+                    android:importantForAutofill="no"
+                    android:inputType="textUri"
+                    android:singleLine="true" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/server_base_url_explanation"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
                 <Button
                     android:id="@+id/save_filter"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:backgroundTint="@color/brand_primary"
-                    android:text="@string/save_filter"
+                    android:text="@string/save_settings"
                     android:textAllCaps="false"
                     android:textColor="@android:color/white" />
             </LinearLayout>

@@ -12,8 +12,10 @@
     <string name="source_packages_hint">대상 앱 패키지 (쉼표로 구분)</string>
     <string name="cafe_keyword_hint">카페명 키워드 (선택)</string>
     <string name="author_keyword_hint">작성자명 키워드 (선택)</string>
-    <string name="save_filter">필터 저장</string>
-    <string name="filter_saved">필터를 저장했습니다.</string>
+    <string name="server_base_url_hint">Spring 서버 주소</string>
+    <string name="server_base_url_explanation">기본값은 USB adb reverse용 http://127.0.0.1:8080입니다. 에뮬레이터는 http://10.0.2.2:8080, 같은 Wi-Fi의 실제 기기는 Mac의 LAN IP를 입력합니다.</string>
+    <string name="save_settings">필터 및 서버 저장</string>
+    <string name="filter_saved">필터와 서버 주소를 저장했습니다.</string>
     <string name="captured_logs_title">수집된 알림</string>
     <string name="refresh">새로고침</string>
     <string name="clear">비우기</string>
