@@ -1,0 +1,183 @@
+package com.stelline.timeline.service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import com.stelline.timeline.domain.TimelineEvent;
+import com.stelline.timeline.domain.TimelineEventStatus;
+import com.stelline.timeline.dto.PublishTimelineEventRequest;
+import com.stelline.timeline.dto.RejectTimelineEventRequest;
+import com.stelline.timeline.dto.TimelineEventResponse;
+import com.stelline.timeline.exception.InvalidTimelineEventPeriodException;
+import com.stelline.timeline.exception.TimelineEventNotFoundException;
+import com.stelline.timeline.exception.TimelineEventStateConflictException;
+import com.stelline.timeline.repository.TimelineEventRepository;
+
+@Service
+public class TimelineEventService {
+
+    private final TimelineEventRepository timelineEventRepository;
+    private final Clock clock;
+
+    @Autowired
+    public TimelineEventService(TimelineEventRepository timelineEventRepository) {
+        this(timelineEventRepository, Clock.systemUTC());
+    }
+
+    TimelineEventService(
+            TimelineEventRepository timelineEventRepository,
+            Clock clock
+    ) {
+        this.timelineEventRepository = timelineEventRepository;
+        this.clock = clock;
+    }
+
+    @Transactional(readOnly = true)
+    public List<TimelineEventResponse> findDrafts() {
+        return timelineEventRepository
+                .findAllByStatusOrderByCreatedAtAsc(TimelineEventStatus.DRAFT)
+                .stream()
+                .map(TimelineEventResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TimelineEventResponse> findAllForAdmin() {
+        return timelineEventRepository.findAllForAdmin()
+                .stream()
+                .map(TimelineEventResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public TimelineEventResponse update(long eventId, PublishTimelineEventRequest request) {
+        TimelineEvent event = findEvent(eventId);
+        validateVersionAndPeriod(event, request);
+        event.updateDetails(
+                request.displayTitle().strip(),
+                trimToNull(request.description()),
+                request.category(),
+                request.startsAt(),
+                request.endsAt(),
+                request.allDay(),
+                trimToNull(request.location()),
+                trimToNull(request.salesChannel())
+        );
+        return TimelineEventResponse.from(timelineEventRepository.saveAndFlush(event));
+    }
+
+    @Transactional
+    public TimelineEventResponse publish(
+            long eventId,
+            PublishTimelineEventRequest request
+    ) {
+        TimelineEvent event = findEvent(eventId);
+
+        if (event.getStatus() != TimelineEventStatus.DRAFT) {
+            throw new TimelineEventStateConflictException(
+                    "DRAFT 상태의 일정만 승인할 수 있습니다."
+            );
+        }
+        validateVersionAndPeriod(event, request);
+
+        event.publish(
+                request.displayTitle().strip(),
+                trimToNull(request.description()),
+                request.category(),
+                request.startsAt(),
+                request.endsAt(),
+                request.allDay(),
+                trimToNull(request.location()),
+                trimToNull(request.salesChannel()),
+                Instant.now(clock)
+        );
+        TimelineEvent saved = timelineEventRepository.saveAndFlush(event);
+        return TimelineEventResponse.from(saved);
+    }
+
+    @Transactional
+    public TimelineEventResponse reject(
+            long eventId,
+            RejectTimelineEventRequest request
+    ) {
+        TimelineEvent event = findEvent(eventId);
+        if (event.getStatus() != TimelineEventStatus.DRAFT) {
+            throw new TimelineEventStateConflictException(
+                    "DRAFT 상태의 일정만 반려할 수 있습니다."
+            );
+        }
+        if (event.getVersion() != request.version()) {
+            throw new TimelineEventStateConflictException(
+                    "다른 변경이 먼저 저장되었습니다. 다시 조회해 주세요."
+            );
+        }
+        event.reject();
+        return TimelineEventResponse.from(timelineEventRepository.saveAndFlush(event));
+    }
+
+    private TimelineEvent findEvent(long eventId) {
+        return timelineEventRepository.findById(eventId)
+                .orElseThrow(() -> new TimelineEventNotFoundException(eventId));
+    }
+
+    private void validateVersionAndPeriod(
+            TimelineEvent event,
+            PublishTimelineEventRequest request
+    ) {
+        if (event.getVersion() != request.version()) {
+            throw new TimelineEventStateConflictException(
+                    "다른 변경이 먼저 저장되었습니다. 다시 조회해 주세요."
+            );
+        }
+        if (request.endsAt() != null
+                && request.endsAt().isBefore(request.startsAt())) {
+            throw new InvalidTimelineEventPeriodException();
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<TimelineEventResponse> findPublished(
+            @Nullable Instant from,
+            @Nullable Instant to
+    ) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new InvalidTimelineEventPeriodException();
+        }
+        List<TimelineEvent> events;
+        if (from == null && to == null) {
+            events = timelineEventRepository.findPublicEvents(
+                    TimelineEventStatus.PUBLISHED
+            );
+        } else if (to == null) {
+            events = timelineEventRepository.findPublicEventsFrom(
+                    TimelineEventStatus.PUBLISHED,
+                    from
+            );
+        } else if (from == null) {
+            events = timelineEventRepository.findPublicEventsTo(
+                    TimelineEventStatus.PUBLISHED,
+                    to
+            );
+        } else {
+            events = timelineEventRepository.findPublicEventsBetween(
+                    TimelineEventStatus.PUBLISHED,
+                    from,
+                    to
+            );
+        }
+        return events.stream()
+                .map(TimelineEventResponse::from)
+                .toList();
+    }
+
+    private String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.strip() : null;
+    }
+}

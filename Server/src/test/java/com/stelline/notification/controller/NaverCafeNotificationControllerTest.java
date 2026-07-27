@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,8 +21,13 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import com.stelline.naver.dto.CafeArticleCandidate;
 import com.stelline.naver.dto.CafeArticleSearchResult;
+import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.naver.service.CafeArticleTitleSearchService;
+import com.stelline.naver.service.NaverCafeNoticeBoardService;
 import com.stelline.notification.service.NaverCafeNotificationTitleExtractor;
+import com.stelline.notice.dto.StoredCafeArticle;
+import com.stelline.notice.service.CafeArticleDraftService;
+import com.stelline.timeline.domain.TimelineEventStatus;
 
 @WebMvcTest(NaverCafeNotificationController.class)
 @Import(NaverCafeNotificationTitleExtractor.class)
@@ -37,6 +43,12 @@ class NaverCafeNotificationControllerTest {
 
     @MockitoBean
     private CafeArticleTitleSearchService searchService;
+
+    @MockitoBean
+    private NaverCafeNoticeBoardService noticeBoardService;
+
+    @MockitoBean
+    private CafeArticleDraftService draftService;
 
     @Test
     void triggersExactTitleSearchFromAndroidNotification() throws Exception {
@@ -58,6 +70,18 @@ class NaverCafeNotificationControllerTest {
                         List.of(candidate),
                         Instant.parse("2026-07-26T08:00:00Z")
                 ));
+        given(draftService.articleIdFromLink(candidate.link())).willReturn(1L);
+        given(noticeBoardService.findRecentArticle(1L))
+                .willReturn(Optional.empty());
+        given(draftService.saveDraftIfAbsent(
+                candidate,
+                Instant.parse("2026-07-26T08:00:00Z")
+        )).willReturn(new StoredCafeArticle(
+                1L,
+                10L,
+                TimelineEventStatus.DRAFT,
+                true
+        ));
 
         mockMvc.perform(post(ENDPOINT)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -69,9 +93,88 @@ class NaverCafeNotificationControllerTest {
                 .andExpect(jsonPath("$.payloadHash").value(PAYLOAD_HASH))
                 .andExpect(jsonPath("$.searchResult.exactMatch.title").value(title))
                 .andExpect(jsonPath("$.searchResult.exactMatch.exactTitleMatch")
-                        .value(true));
+                        .value(true))
+                .andExpect(jsonPath("$.storedArticle.articleId").value(1))
+                .andExpect(jsonPath("$.storedArticle.timelineEventId").value(10))
+                .andExpect(jsonPath("$.storedArticle.status").value("DRAFT"))
+                .andExpect(jsonPath("$.storedArticle.newlyCreated").value(true));
 
         verify(searchService).searchExactTitle(title);
+        verify(draftService).saveDraftIfAbsent(
+                candidate,
+                Instant.parse("2026-07-26T08:00:00Z")
+        );
+    }
+
+    @Test
+    void enrichesNewNotificationWithNoticeBoardMetadata() throws Exception {
+        String title = "새 굿즈 안내";
+        var candidate = new CafeArticleCandidate(
+                title,
+                "https://cafe.naver.com/tteokbokk1/1044141",
+                "검색 설명",
+                "스텔라이브",
+                "https://cafe.naver.com/tteokbokk1",
+                true
+        );
+        Instant searchedAt = Instant.parse("2026-07-26T08:00:00Z");
+        Instant publishedAt = Instant.parse("2026-07-26T07:50:00Z");
+        var boardArticle = new CafeNoticeArticle(
+                1044141L,
+                title,
+                "공지 목록 요약",
+                "스텔라이브",
+                publishedAt,
+                "https://cafe.naver.com/f-e/cafes/29424353/articles/1044141"
+        );
+        given(searchService.searchExactTitle(title))
+                .willReturn(new CafeArticleSearchResult(
+                        title,
+                        title,
+                        "https://cafe.naver.com/tteokbokk1",
+                        candidate,
+                        List.of(candidate),
+                        searchedAt
+                ));
+        given(draftService.articleIdFromLink(candidate.link()))
+                .willReturn(1044141L);
+        given(noticeBoardService.findRecentArticle(1044141L))
+                .willReturn(Optional.of(boardArticle));
+        given(draftService.saveBackfillDraftIfAbsent(
+                1044141L,
+                boardArticle.sourceUrl(),
+                title,
+                boardArticle.summary(),
+                publishedAt,
+                "스텔라이브",
+                searchedAt
+        )).willReturn(new StoredCafeArticle(
+                1044141L,
+                10L,
+                TimelineEventStatus.DRAFT,
+                true
+        ));
+
+        mockMvc.perform(post(ENDPOINT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validPayload(
+                                "테스트 카페",
+                                "테스트작성자님의 새글: " + title
+                        )))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.storedArticle.articleId")
+                        .value(1044141L))
+                .andExpect(jsonPath("$.storedArticle.status").value("DRAFT"));
+
+        verify(draftService).saveBackfillDraftIfAbsent(
+                1044141L,
+                boardArticle.sourceUrl(),
+                title,
+                boardArticle.summary(),
+                publishedAt,
+                "스텔라이브",
+                searchedAt
+        );
     }
 
     @Test
