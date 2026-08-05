@@ -59,7 +59,8 @@ export default function TimelineHome() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ pointerId: number; startX: number; startScroll: number } | null>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startScroll: number; moved: boolean } | null>(null);
+  const suppressBarClickRef = useRef(false);
 
   useEffect(() => {
     getPublished()
@@ -83,11 +84,32 @@ export default function TimelineHome() {
       scroll.scrollLeft = Math.max(0, (todayIndex + 0.5) * dayWidth - scroll.clientWidth / 2);
     });
   }, [loading, range.days, viewStart]);
+
   const displayed = useMemo(() => events.filter(event => {
     const start = eventStart(event); const end = eventEnd(event);
     return start && end && start <= viewEnd && end >= viewStart;
   }), [events, viewStart, viewEnd]);
   const lanes = useMemo(() => buildLanes(displayed), [displayed]);
+
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (loading || !scroll) return;
+
+    scroll.querySelectorAll<HTMLElement>('.gantt-bar:not(.single-day)').forEach(bar => {
+      bar.style.setProperty('--bar-start', `${bar.offsetLeft}px`);
+      bar.style.setProperty('--label-max-offset', `${Math.max(0, bar.clientWidth - 26)}px`);
+    });
+    const updateScrollPosition = () => {
+      scroll.style.setProperty('--timeline-scroll-left', `${scroll.scrollLeft}px`);
+    };
+
+    updateScrollPosition();
+    scroll.addEventListener('scroll', updateScrollPosition, { passive: true });
+    return () => {
+      scroll.removeEventListener('scroll', updateScrollPosition);
+    };
+  }, [loading, range.days, viewStart, displayed.length]);
+
   const monthMarkers = days.map((day, index) => index === 0 || day.getDate() === 1 ? { day, index } : null).filter((item): item is { day: Date; index: number } => item !== null);
   const months = new Intl.DateTimeFormat('ko-KR', { month: 'long' });
   const weekdays = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' });
@@ -100,20 +122,35 @@ export default function TimelineHome() {
   };
 
   const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('button, a')) return;
+    if ((event.target as HTMLElement).closest('a')) return;
     const element = event.currentTarget;
     element.setPointerCapture(event.pointerId);
-    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScroll: element.scrollLeft };
-    element.classList.add('is-dragging');
+    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScroll: element.scrollLeft, moved: false };
   };
   const drag = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return;
-    event.currentTarget.scrollLeft = dragRef.current.startScroll - (event.clientX - dragRef.current.startX);
+    const distance = event.clientX - dragRef.current.startX;
+    if (Math.abs(distance) > 6) {
+      dragRef.current.moved = true;
+      event.currentTarget.classList.add('is-dragging');
+    }
+    if (dragRef.current.moved) {
+      event.currentTarget.scrollLeft = dragRef.current.startScroll - distance;
+    }
   };
   const stopDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return;
+    suppressBarClickRef.current = dragRef.current.moved;
     dragRef.current = null;
     event.currentTarget.classList.remove('is-dragging');
+  };
+
+  const openEvent = (event: TimelineEvent) => {
+    if (suppressBarClickRef.current) {
+      suppressBarClickRef.current = false;
+      return;
+    }
+    setSelected(event);
   };
 
   return <main className="gantt-page">
@@ -130,7 +167,7 @@ export default function TimelineHome() {
           {lanes.map((lane, index) => <div className="gantt-row" key={`lane-${index}`}>
             <div className="gantt-track">
               {days.map((day, index) => <span key={day.toISOString()} style={{ gridColumnStart: index + 1 }} className={`gantt-gridline ${dayDistance(day, new Date()) === 0 ? 'is-today' : ''}`} />)}
-              {lane.map(event => <button key={event.id} className={`gantt-bar ${isSingleDay(event) ? 'single-day' : ''} ${event.category ? categoryClass[event.category] : 'other'}`} style={barStyle(event)} onClick={() => setSelected(event)} title={event.displayTitle} aria-label={event.displayTitle}><span>{event.displayTitle}</span></button>)}
+              {lane.map(event => <button key={event.id} className={`gantt-bar ${isSingleDay(event) ? 'single-day' : ''} ${event.category ? categoryClass[event.category] : 'other'}`} style={barStyle(event)} onClick={() => openEvent(event)} title={event.displayTitle} aria-label={event.displayTitle}><span>{event.displayTitle}</span></button>)}
             </div>
           </div>)}
         </div>
