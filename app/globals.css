@@ -14,10 +14,11 @@
 .gantt-section{padding-left:10%;padding-right:10%}.gantt-guide{padding-left:0;padding-right:0}.gantt-empty{margin-left:0;margin-right:0}.gantt-board{--day-width:52px}.gantt-months,.gantt-day-header,.gantt-track{grid-template-columns:repeat(var(--days),var(--day-width))}.gantt-scroll{width:100%}@media(max-width:700px){.gantt-section{padding-left:5%;padding-right:5%}.gantt-board{--day-width:48px}}
 
 /* Restore the date divider precisely where a duration bar ends. */
-.gantt-bar{position:relative;overflow:visible}.gantt-bar::before,.gantt-bar::after{content:'';position:absolute;z-index:1;top:-12px;bottom:-12px;width:1px;background:#eeeaf2;pointer-events:none}.gantt-bar::before{left:-5px}.gantt-bar::after{right:-5px}
+.gantt-bar{position:relative;overflow:visible}.gantt-bar:not(.single-day){overflow:hidden}.gantt-bar::before,.gantt-bar::after{content:'';position:absolute;z-index:1;top:-12px;bottom:-12px;width:1px;background:#eeeaf2;pointer-events:none}.gantt-bar::before{left:-5px}.gantt-bar::after{right:-5px}
 
 .gantt-bar>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gantt-bar.single-day>span{overflow:visible;text-overflow:clip}
+.gantt-bar:not(.single-day)>span{position:absolute;top:0;left:13px;width:calc(100% - 26px);line-height:34px;transform:translateX(clamp(0px,calc(var(--timeline-scroll-left,0px) - var(--bar-start,0px)),var(--label-max-offset,0px)));will-change:transform}
 
 .gantt-months span{text-align:center;padding-left:0;padding-right:0}.gantt-day-header .is-today,.gantt-gridline.is-today{background:#f0ebfa}.gantt-day-header .is-today strong{color:#7659b4}.gantt-gridline.is-today{box-shadow:inset 1px 0 #ddd2ee,inset -1px 0 #ddd2ee}
 
