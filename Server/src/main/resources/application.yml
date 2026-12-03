@@ -43,3 +43,5 @@ stelline:
     model: ${CAFE_ANALYSIS_MODEL:}
     result-url: ${CAFE_ANALYSIS_RESULT_URL:}
     token: ${CAFE_ANALYSIS_TOKEN:}
+    browser-url: ${CAFE_ARTICLE_BROWSER_URL:}
+    browser-token: ${CAFE_ARTICLE_BROWSER_TOKEN:}

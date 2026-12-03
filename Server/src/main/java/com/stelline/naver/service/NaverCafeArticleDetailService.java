@@ -1,5 +1,7 @@
 package com.stelline.naver.service;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -7,6 +9,8 @@ import tools.jackson.databind.JsonNode;
 import com.stelline.naver.dto.CafeArticleDetail;
 import com.stelline.naver.exception.NaverSearchException;
 
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -21,9 +25,27 @@ public class NaverCafeArticleDetailService {
     private static final Pattern TAG = Pattern.compile("(?s)<[^>]+>");
 
     private final RestClient restClient;
+    private final RestClient browser;
+    private final String browserToken;
 
-    public NaverCafeArticleDetailService(RestClient naverRestClient) {
+    public NaverCafeArticleDetailService(
+            RestClient naverRestClient,
+            @Value("${stelline.analysis.browser-url:}") String browserUrl,
+            @Value("${stelline.analysis.browser-token:}") String browserToken
+    ) {
         this.restClient = naverRestClient;
+        this.browserToken = browserToken;
+        if (browserUrl.isBlank()) {
+            browser = null;
+        } else {
+            if (browserToken.isBlank()) {
+                throw new IllegalArgumentException("Cafe article browser token is required");
+            }
+            var factory = new JdkClientHttpRequestFactory(
+                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+            factory.setReadTimeout(Duration.ofSeconds(20));
+            browser = RestClient.builder().baseUrl(browserUrl).requestFactory(factory).build();
+        }
     }
 
     public Optional<CafeArticleDetail> fetch(long cafeId, long articleId) {
@@ -35,33 +57,47 @@ public class NaverCafeArticleDetailService {
                     .header("User-Agent", "StelLine-Server/0.0.1")
                     .retrieve()
                     .body(JsonNode.class);
-            if (response == null) {
-                return Optional.empty();
-            }
-            JsonNode article = response.at("/result/article");
-            if (article.isMissingNode()) {
-                return Optional.empty();
-            }
-            String body = text(article, "contentHtml");
-            if (body == null || body.isBlank()) {
-                return Optional.empty();
-            }
-            String title = text(article, "subject");
-            JsonNode writer = article.path("writer");
-            String author = writer.path("nick").asText(null);
-            return Optional.of(new CafeArticleDetail(
-                    articleId,
-                    title,
-                    htmlToText(body),
-                    author
-            ));
-        } catch (HttpClientErrorException.Unauthorized exception) {
-            // The public list can contain member-only articles. Treat those as
-            // unavailable source text instead of failing the whole backfill.
+            return articleFrom(response, articleId);
+        } catch (HttpClientErrorException.Unauthorized | HttpClientErrorException.Forbidden exception) {
+            return readWithBrowser(cafeId, articleId);
+        } catch (RestClientException exception) {
+            throw new NaverSearchException(exception);
+        }
+    }
+
+    private Optional<CafeArticleDetail> readWithBrowser(long cafeId, long articleId) {
+        if (browser == null) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode response = browser.get()
+                    .uri("/articles/{cafeId}/{articleId}", cafeId, articleId)
+                    .headers(headers -> headers.setBearerAuth(browserToken))
+                    .retrieve()
+                    .body(JsonNode.class);
+            return articleFrom(response, articleId);
+        } catch (HttpClientErrorException.NotFound exception) {
             return Optional.empty();
         } catch (RestClientException exception) {
             throw new NaverSearchException(exception);
         }
+    }
+
+    private Optional<CafeArticleDetail> articleFrom(JsonNode response, long articleId) {
+        if (response == null) {
+            return Optional.empty();
+        }
+        JsonNode article = response.at("/result/article");
+        String body = text(article, "contentHtml");
+        if (body == null || body.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(new CafeArticleDetail(
+                articleId,
+                text(article, "subject"),
+                htmlToText(body),
+                article.path("writer").path("nick").asText(null)
+        ));
     }
 
     private String text(JsonNode node, String field) {

@@ -289,3 +289,13 @@ CAFE_ANALYSIS_TOKEN=공유_토큰
 `CAFE_ANALYSIS_TOKEN`으로 실행한다. 결과는 로컬 DB에 저장되고, 같은 토큰으로
 `GET /api/v1/cafe-analysis/results/{payloadHash}`에서 조회할 수 있다.
 전송 경로는 두 기기 사이의 사설 네트워크를 사용한다.
+
+### 로그인 권한이 필요한 본문
+
+공개 상세 조회가 401 또는 403이면, `CAFE_ARTICLE_BROWSER_URL`과
+`CAFE_ARTICLE_BROWSER_TOKEN`이 설정된 서버는 로그인한 Chromium 프로필을
+통해 동일한 카페 ID와 글 번호로 다시 조회한다. m8의
+`ops/naver_browser_reader.py`는 지정한 Docker 브리지에만 바인딩하고 고정
+카페 ID 목록과 토큰을 확인한다. 브라우저의 디버깅 포트는 m8의 루프백에 두고,
+로그인 화면이 필요할 때 SSH 터널로 접근한다. 로그인 세션은 해당 Chromium
+프로필에 보관된다.
