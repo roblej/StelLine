@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -246,6 +248,45 @@ class CafeArticlePersistenceIntegrationTest {
         assertThat(analysis.revalidate(31763278, 8, mapper.readTree(output))).isZero();
         assertThat(timelineEventRepository.findAll()).singleElement()
                 .satisfies(event -> assertThat(event.getStatus()).isEqualTo(TimelineEventStatus.REJECTED));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recordsLateAnalysisWithoutAddingADuplicateAfterManualReview(boolean publish) {
+        var article = new CafeNoticeArticle(9, "리제의 생일", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tteokbokk1/9");
+        analysis.prepareReview(29424353, false, article);
+        var draft = timelineEventRepository.findAll().getFirst();
+        var start = Instant.parse("2026-10-01T06:00:00Z");
+        var review = new PublishTimelineEventRequest("리제 생일 방송", null, TimelineCategory.BROADCAST,
+                start, null, false, null, null, draft.getVersion());
+        if (publish) {
+            timelineEventService.publish(draft.getId(), review);
+        } else {
+            timelineEventService.update(draft.getId(), review);
+        }
+        String output = """
+                {"events":[{"displayTitle":"리제의 네 번째 생일 파티","category":"ONLINE_EVENT",
+                "startsAt":"2026-10-01T15:00:00+09:00","allDay":false,"evidence":"10월 1일 오후 3시"}]}
+                """;
+        String hash = "e".repeat(64);
+        jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
+                hash, article.title());
+
+        analysis.complete(hash, 29424353, false, article, "10월 1일 오후 3시", mapper.readTree(output), output);
+
+        assertThat(analysis.revalidate(29424353, 9, mapper.readTree(output))).isZero();
+        assertThat(timelineEventRepository.findAll()).singleElement().satisfies(event -> {
+            assertThat(event.getId()).isEqualTo(draft.getId());
+            assertThat(event.getDisplayTitle()).isEqualTo("리제 생일 방송");
+            assertThat(event.getCategory()).isEqualTo(TimelineCategory.BROADCAST);
+            assertThat(event.getStatus()).isEqualTo(
+                    publish ? TimelineEventStatus.PUBLISHED : TimelineEventStatus.DRAFT);
+        });
+        assertThat(jdbc.queryForObject("SELECT result_json FROM cafe_analysis_job WHERE payload_hash = ?",
+                String.class, hash)).isEqualTo(output);
+        assertThat(jdbc.queryForObject("SELECT completed_at IS NOT NULL FROM cafe_analysis_job WHERE payload_hash = ?",
+                Boolean.class, hash)).isTrue();
     }
 
     private CafeArticleCandidate candidate(long articleId) {

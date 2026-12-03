@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import com.stelline.notice.repository.NoticeRepository;
 import com.stelline.timeline.domain.TimelineEvent;
 import com.stelline.timeline.domain.TimelineEventStatus;
 import com.stelline.timeline.dto.PublishTimelineEventRequest;
@@ -24,18 +25,24 @@ import com.stelline.timeline.repository.TimelineEventRepository;
 public class TimelineEventService {
 
     private final TimelineEventRepository timelineEventRepository;
+    private final NoticeRepository noticeRepository;
     private final Clock clock;
 
     @Autowired
-    public TimelineEventService(TimelineEventRepository timelineEventRepository) {
-        this(timelineEventRepository, Clock.systemUTC());
+    public TimelineEventService(
+            TimelineEventRepository timelineEventRepository,
+            NoticeRepository noticeRepository
+    ) {
+        this(timelineEventRepository, noticeRepository, Clock.systemUTC());
     }
 
     TimelineEventService(
             TimelineEventRepository timelineEventRepository,
+            NoticeRepository noticeRepository,
             Clock clock
     ) {
         this.timelineEventRepository = timelineEventRepository;
+        this.noticeRepository = noticeRepository;
         this.clock = clock;
     }
 
@@ -60,6 +67,7 @@ public class TimelineEventService {
     public TimelineEventResponse update(long eventId, PublishTimelineEventRequest request) {
         TimelineEvent event = findEvent(eventId);
         validateVersionAndPeriod(event, request);
+        recordReview(event);
         event.updateDetails(
                 request.displayTitle().strip(),
                 trimToNull(request.description()),
@@ -90,6 +98,7 @@ public class TimelineEventService {
         }
         validateVersionAndPeriod(event, request);
 
+        recordReview(event);
         event.publish(
                 request.displayTitle().strip(),
                 trimToNull(request.description()),
@@ -121,8 +130,16 @@ public class TimelineEventService {
                     "다른 변경이 먼저 저장되었습니다. 다시 조회해 주세요."
             );
         }
+        recordReview(event);
         event.reject();
         return TimelineEventResponse.from(timelineEventRepository.saveAndFlush(event));
+    }
+
+    private void recordReview(TimelineEvent event) {
+        // Serialize manual review with analysis that may finish for the same source notice.
+        noticeRepository.findLockedById(event.getNotice().getId())
+                .orElseThrow()
+                .markTimelineReviewed(Instant.now(clock));
     }
 
     private TimelineEvent findEvent(long eventId) {

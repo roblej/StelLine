@@ -17,5 +17,8 @@ public interface NoticeRepository extends JpaRepository<Notice, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Notice> findLockedBySourceCafeIdAndSourceArticleId(long sourceCafeId, long sourceArticleId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Notice> findLockedById(long id);
+
     List<Notice> findAllBySourceCafeId(long sourceCafeId);
 }

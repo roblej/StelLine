@@ -37,9 +37,11 @@ public class CafeAnalysisPersistence {
         var notice = lockOrCreateNotice(cafeId, testSource, article, now);
         if (!notice.isTimelineAnalyzed()) {
             notice.enrichSourceBody(body, now);
-            saveCandidates(notice, output, article.title() + "\n" + body);
+            if (!notice.isTimelineReviewed()) {
+                saveCandidates(notice, output, article.title() + "\n" + body);
+                ensureReviewDraft(notice);
+            }
             notice.markTimelineAnalyzed(now);
-            ensureReviewDraft(notice);
         }
         jdbc.update("""
                 UPDATE cafe_analysis_job
@@ -61,7 +63,7 @@ public class CafeAnalysisPersistence {
     }
 
     private void ensureReviewDraft(Notice notice) {
-        if (timeline.findAllByNoticeOrderById(notice).isEmpty()) {
+        if (!notice.isTimelineReviewed() && timeline.findAllByNoticeOrderById(notice).isEmpty()) {
             timeline.save(TimelineEvent.draft(notice, notice.getSourceTitle()));
         }
     }
@@ -70,13 +72,10 @@ public class CafeAnalysisPersistence {
     public int revalidate(long cafeId, long articleId, JsonNode output) {
         var notice = notices.findLockedBySourceCafeIdAndSourceArticleId(cafeId, articleId).orElseThrow();
         var body = notice.getSourceBody();
-        if (body == null || body.isBlank()) {
+        if (notice.isTimelineReviewed() || body == null || body.isBlank()) {
             return 0;
         }
         var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
-        if (noticeReviewRejected(notice, existing)) {
-            return 0;
-        }
         var zone = ZoneId.of("Asia/Seoul");
         int count = 0;
         for (var candidate : TimelineExtraction.validate(output, notice.getSourceTitle() + "\n" + body)) {
@@ -98,17 +97,8 @@ public class CafeAnalysisPersistence {
         return count;
     }
 
-    private boolean noticeReviewRejected(Notice notice, java.util.List<TimelineEvent> existing) {
-        return existing.stream().anyMatch(event -> event.getStatus() == TimelineEventStatus.REJECTED
-                && event.getStartsAt() == null && event.getCategory() == null
-                && notice.getSourceTitle().equals(event.getDisplayTitle()));
-    }
-
     private void saveCandidates(Notice notice, JsonNode output, String source) {
         var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
-        if (noticeReviewRejected(notice, existing)) {
-            return;
-        }
         for (var candidate : TimelineExtraction.validate(output, source)) {
             boolean duplicate = existing.stream().anyMatch(event ->
                     candidate.category() == event.getCategory()

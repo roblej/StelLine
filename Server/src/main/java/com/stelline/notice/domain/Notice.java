@@ -32,6 +32,9 @@ public class Notice {
     @Column(name = "test_source", nullable = false)
     private boolean testSource;
 
+    @Column(name = "timeline_reviewed_at")
+    private Instant timelineReviewedAt;
+
     @Column(name = "timeline_analyzed_at")
     private Instant timelineAnalyzedAt;
 
@@ -131,6 +134,20 @@ public class Notice {
 
     public boolean isTestSource() {
         return testSource;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public boolean isTimelineReviewed() {
+        return timelineReviewedAt != null;
+    }
+
+    public void markTimelineReviewed(Instant at) {
+        if (timelineReviewedAt == null) {
+            timelineReviewedAt = at;
+        }
     }
 
     public boolean isTimelineAnalyzed() {
