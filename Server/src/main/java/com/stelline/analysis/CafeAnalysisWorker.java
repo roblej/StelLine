@@ -59,7 +59,10 @@ public class CafeAnalysisWorker {
             OTHER: a dated action that does not fit any category above.
             A specific action takes priority over COLLABORATION, ANNOUNCEMENT, and OTHER.
             Never choose OFFLINE_EVENT without evidence that attendees physically visit a venue.
-            Example: Digital Release at 6PM in a highlight-medley article is MUSIC_RELEASE.
+            For a dated Digital Release, 음원 발매, or 음원 공개 label, always output a separate
+            MUSIC_RELEASE event. The label and date are sufficient even inside a teaser or highlight
+            medley article. Set displayTitle to the work name plus 음원 발매 if the article title
+            describes a different event. Never use OTHER for that release.
             If that article also has a physical album preorder, extract it separately as GOODS_SALE.
             Example: 아라하시 타비 신의상 공개 at 18:00 is BROADCAST.
             Use Asia/Seoul, ISO-8601 with +09:00, or YYYY-MM-DD for all-day events.
