@@ -187,6 +187,43 @@ class CafeArticlePersistenceIntegrationTest {
                 Boolean.class, hash)).isTrue();
     }
 
+    @Test
+    void revalidatesLocalAndEnglishTimesWithoutDuplicatingOrInventingDrafts() {
+        var article = new CafeNoticeArticle(7, "신곡 및 판매", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/7");
+        String body = "Digital Release: 2026.07.27 (월) 6PM (KST)\n"
+                + "굿즈 판매: 2026-07-28 12:00\n"
+                + "팝업은 2026-07-29에 열립니다.";
+        String hash = "c".repeat(64);
+        jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
+                hash, article.title());
+        String empty = "{\"events\":[]}";
+        analysis.complete(hash, 31763278, true, article, body, mapper.readTree(empty), empty);
+        var output = mapper.readTree("""
+                {"events":[
+                  {"displayTitle":"신곡","category":"MUSIC_RELEASE","startsAt":"2026-07-27T00:00:00Z",
+                   "allDay":true,"evidence":"Digital Release: 2026.07.27 (월) 6PM (KST)"},
+                  {"displayTitle":"굿즈","category":"GOODS_SALE","startsAt":"2026-07-28T12:00:00",
+                   "allDay":false,"evidence":"굿즈 판매: 2026-07-28 12:00"},
+                  {"displayTitle":"팝업","category":"OFFLINE_EVENT","startsAt":null,
+                   "allDay":true,"evidence":"팝업은 2026-07-29에 열립니다."},
+                  {"displayTitle":"잘못된 날짜","category":"OFFLINE_EVENT","startsAt":"2026-07-30",
+                   "allDay":true,"evidence":"팝업은 2026-07-29에 열립니다."},
+                  {"displayTitle":"없는 근거","category":"OFFLINE_EVENT","startsAt":"2026-07-30",
+                   "allDay":true,"evidence":"팝업은 2026-07-30에 열립니다."}
+                ]}
+                """);
+
+        assertThat(analysis.revalidate(31763278, article.articleId(), output)).isEqualTo(3);
+        assertThat(analysis.revalidate(31763278, article.articleId(), output)).isZero();
+        var notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(31763278, 7).orElseThrow();
+        var drafts = timelineEventRepository.findAllByNoticeOrderById(notice);
+        assertThat(drafts).extracting(event -> event.getStartsAt()).containsExactly(
+                Instant.parse("2026-07-27T09:00:00Z"), Instant.parse("2026-07-28T03:00:00Z"),
+                Instant.parse("2026-07-28T15:00:00Z"));
+        assertThat(drafts).extracting(event -> event.isAllDay()).containsExactly(false, false, true);
+    }
+
     private CafeArticleCandidate candidate(long articleId) {
         return new CafeArticleCandidate(
                 "여름 팝업 스토어 안내",

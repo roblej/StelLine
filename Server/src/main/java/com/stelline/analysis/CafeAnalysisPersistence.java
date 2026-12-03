@@ -1,6 +1,7 @@
 package com.stelline.analysis;
 
 import java.time.Instant;
+import java.time.ZoneId;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -47,6 +48,35 @@ public class CafeAnalysisPersistence {
                 SET result_json = ?, completed_at = CURRENT_TIMESTAMP
                 WHERE payload_hash = ? AND completed_at IS NULL
                 """, resultJson, hash);
+    }
+
+    @Transactional
+    public int revalidate(long cafeId, long articleId, JsonNode output) {
+        var notice = notices.findLockedBySourceCafeIdAndSourceArticleId(cafeId, articleId).orElseThrow();
+        var body = notice.getSourceBody();
+        if (body == null || body.isBlank()) {
+            return 0;
+        }
+        var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
+        var zone = ZoneId.of("Asia/Seoul");
+        int count = 0;
+        for (var candidate : TimelineExtraction.validate(output, notice.getSourceTitle() + "\n" + body)) {
+            boolean represented = existing.stream().anyMatch(event -> event.getStartsAt() != null
+                    && candidate.start().atZone(zone).toLocalDate()
+                            .equals(event.getStartsAt().atZone(zone).toLocalDate())
+                    && (candidate.evidence().equals(event.getDescription())
+                        || (candidate.category() == event.getCategory()
+                            && candidate.title().equals(event.getDisplayTitle()))));
+            if (represented) {
+                continue;
+            }
+            var event = TimelineEvent.draft(notice, candidate.title());
+            event.updateDetails(candidate.title(), candidate.evidence(), candidate.category(),
+                    candidate.start(), candidate.end(), candidate.allDay(), null, null);
+            existing.add(timeline.save(event));
+            count++;
+        }
+        return count;
     }
 
     private void saveCandidates(Notice notice, JsonNode output, String source) {
