@@ -3,7 +3,9 @@ package com.stelline.analysis;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -18,6 +20,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.naver.service.NaverCafeNoticeBoardService;
 import com.stelline.naver.service.NaverCafeArticleDetailService;
 
@@ -87,11 +90,11 @@ public class CafeAnalysisWorker {
         return cafeName.equalsIgnoreCase(notificationTitle.strip());
     }
 
-    public void enqueue(String hash, String title) {
+    public void enqueue(String hash, String title, String author, long postedAt) {
         jdbc.update("""
-                INSERT INTO cafe_analysis_job (payload_hash, article_title)
-                VALUES (?, ?) ON CONFLICT (payload_hash) DO NOTHING
-                """, hash, title);
+                INSERT INTO cafe_analysis_job (payload_hash, article_title, author_name, notification_posted_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT (payload_hash) DO NOTHING
+                """, hash, title, author, postedAt);
     }
 
     @Scheduled(fixedDelay = 5000)
@@ -104,8 +107,9 @@ public class CafeAnalysisWorker {
                     WHERE delivered_at IS NULL AND next_attempt_at <= CURRENT_TIMESTAMP
                     ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
-                RETURNING payload_hash, article_title, result_json
-                """, (row, index) -> new Job(row.getString(1), row.getString(2), row.getString(3)),
+                RETURNING payload_hash, article_title, author_name, notification_posted_at, result_json
+                """, (row, index) -> new Job(row.getString(1), row.getString(2),
+                        row.getString(3), row.getLong(4), row.getString(5)),
                 OffsetDateTime.now().plusMinutes(10)).stream().findFirst().ifPresent(this::process);
     }
 
@@ -127,10 +131,7 @@ public class CafeAnalysisWorker {
     }
 
     private String analyze(Job job) {
-        var match = board.fetchPage(cafeId, 0, 1).stream()
-                .filter(article -> job.title().equals(article.title()))
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("Matching cafe article is unavailable"));
+        var match = resolveArticle(job);
         long articleId = match.articleId();
         var detail = details.fetch(cafeId, articleId);
         String summary = match.summary() == null ? "" : match.summary();
@@ -152,6 +153,33 @@ public class CafeAnalysisWorker {
                 "sourceCompleteness", completeness, "analysis", output));
     }
 
+    private CafeNoticeArticle resolveArticle(Job job) {
+        if (job.postedAt() <= 0 || job.author() == null) {
+            throw new IllegalStateException("Notification lacks article identity metadata");
+        }
+        Instant notified = Instant.ofEpochMilli(job.postedAt());
+        Instant earliest = notified.minus(Duration.ofMinutes(15));
+        Instant latest = notified.plusSeconds(5);
+        Map<Long, CafeNoticeArticle> matches = new LinkedHashMap<>();
+        for (int page = 1; page <= 3; page++) {
+            var articles = board.fetchPage(cafeId, 0, page);
+            if (articles.isEmpty()) {
+                break;
+            }
+            for (var article : articles) {
+                if (job.title().equals(article.title()) && job.author().equals(article.authorName())
+                        && !article.publishedAt().isBefore(earliest)
+                        && !article.publishedAt().isAfter(latest)) {
+                    matches.putIfAbsent(article.articleId(), article);
+                }
+            }
+        }
+        if (matches.size() != 1) {
+            throw new IllegalStateException("Expected one article matching title, author, and notification time");
+        }
+        return matches.values().iterator().next();
+    }
+
     private static RestClient client(Duration timeout) {
         var factory = new JdkClientHttpRequestFactory(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
@@ -159,6 +187,6 @@ public class CafeAnalysisWorker {
         return RestClient.builder().requestFactory(factory).build();
     }
 
-    private record Job(String hash, String title, String resultJson) {
+    private record Job(String hash, String title, String author, long postedAt, String resultJson) {
     }
 }

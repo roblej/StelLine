@@ -55,14 +55,15 @@ public class NaverCafeNotificationController {
     public NaverCafeNotificationSearchResponse receive(
             @Valid @RequestBody NaverCafeNotificationRequest notification
     ) {
-        String articleTitle = titleExtractor.extract(notification);
+        var article = titleExtractor.extractArticle(notification);
         CafeAnalysisWorker worker = analysisWorker.getIfAvailable();
         if (worker != null && worker.accepts(notification.title())) {
-            worker.enqueue(notification.payloadHash(), articleTitle);
+            worker.enqueue(notification.payloadHash(), article.title(), article.author(),
+                    notification.postedAtEpochMillis());
             return new NaverCafeNotificationSearchResponse(notification.payloadHash(), null, null);
         }
         CafeArticleSearchResult searchResult =
-                searchService.searchExactTitle(articleTitle);
+                searchService.searchExactTitle(article.title());
         StoredCafeArticle storedArticle = storeExactMatch(searchResult);
         return new NaverCafeNotificationSearchResponse(
                 notification.payloadHash(),

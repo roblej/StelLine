@@ -192,7 +192,7 @@ class NaverCafeNotificationControllerTest {
                 .andExpect(jsonPath("$.payloadHash").value(PAYLOAD_HASH))
                 .andExpect(jsonPath("$.storedArticle").doesNotExist());
 
-        verify(analysisWorker).enqueue(PAYLOAD_HASH, "일정 공지");
+        verify(analysisWorker).enqueue(PAYLOAD_HASH, "일정 공지", "작성자", 1785052800000L);
         verifyNoInteractions(searchService, noticeBoardService, draftService);
     }
 
