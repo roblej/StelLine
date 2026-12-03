@@ -62,8 +62,8 @@ final class TimelineExtraction {
             String endText = event.path("endsAt").asText("").strip();
             Instant start = startText.isEmpty()
                     ? recoverSingleDate(datedEvidence, endText, clocks)
-                    : asInstant(startText, clocks);
-            Instant end = endText.isEmpty() ? null : asInstant(endText, clocks);
+                    : asInstant(startText, clocks, endText.isEmpty());
+            Instant end = endText.isEmpty() ? null : asInstant(endText, clocks, false);
             if (!supportsDate(start, datedEvidence)
                     || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, datedEvidence)))) {
                 return Optional.empty();
@@ -88,10 +88,10 @@ final class TimelineExtraction {
         if (dates.size() != 1 || !endText.isEmpty()) {
             throw new IllegalArgumentException("No unambiguous date in the evidence");
         }
-        return asInstant(dates.iterator().next().toString(), clocks);
+        return asInstant(dates.iterator().next().toString(), clocks, true);
     }
 
-    private static Instant asInstant(String value, Set<LocalTime> clocks) {
+    private static Instant asInstant(String value, Set<LocalTime> clocks, boolean recoverClock) {
         String iso = value.replace(' ', 'T');
         LocalDateTime stated;
         LocalDateTime inSeoul;
@@ -117,7 +117,7 @@ final class TimelineExtraction {
         if (clocks.contains(stated.toLocalTime())) {
             return stated.atZone(SEOUL).toInstant();
         }
-        if (clocks.size() == 1) {
+        if (recoverClock && clocks.size() == 1) {
             return stated.toLocalDate().atTime(clocks.iterator().next()).atZone(SEOUL).toInstant();
         }
         throw new IllegalArgumentException("No unambiguous time in the evidence");
