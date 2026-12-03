@@ -191,8 +191,8 @@ class CafeArticlePersistenceIntegrationTest {
     void revalidatesLocalAndEnglishTimesWithoutDuplicatingOrInventingDrafts() {
         var article = new CafeNoticeArticle(7, "신곡 및 판매", "", "작성자", DISCOVERED_AT,
                 "https://cafe.naver.com/tokenreffast/7");
-        String body = "Digital Release: 2026.07.27 (월) 6PM (KST)\n"
-                + "굿즈 판매: 2026-07-28 12:00\n"
+        String body = "Digital Release: 2026.07.27 (월) PM 6시\n"
+                + "굿즈 판매: 2026-07-28 12:00부터 2026-07-30 21:00까지\n"
                 + "팝업은 2026-07-29에 열립니다.";
         String hash = "c".repeat(64);
         jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
@@ -202,9 +202,9 @@ class CafeArticlePersistenceIntegrationTest {
         var output = mapper.readTree("""
                 {"events":[
                   {"displayTitle":"신곡","category":"MUSIC_RELEASE","startsAt":"2026-07-27T00:00:00Z",
-                   "allDay":true,"evidence":"Digital Release: 2026.07.27 (월) 6PM (KST)"},
-                  {"displayTitle":"굿즈","category":"GOODS_SALE","startsAt":"2026-07-28T12:00:00",
-                   "allDay":false,"evidence":"굿즈 판매: 2026-07-28 12:00"},
+                   "allDay":true,"evidence":"Digital Release: 2026.07.27 (월) PM 6시"},
+                  {"displayTitle":"굿즈","category":"GOODS_SALE","startsAt":"2026-07-28T12:00:00Z",
+                   "endsAt":"2026-07-30T21:00:00","allDay":false,"evidence":"굿즈 판매: 2026-07-28 12:00부터 2026-07-30 21:00까지"},
                   {"displayTitle":"팝업","category":"OFFLINE_EVENT","startsAt":null,
                    "allDay":true,"evidence":"팝업은 2026-07-29에 열립니다."},
                   {"displayTitle":"잘못된 날짜","category":"OFFLINE_EVENT","startsAt":"2026-07-30",

@@ -23,7 +23,7 @@ final class TimelineExtraction {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final Pattern CLOCK = Pattern.compile(
-            "(?<!\\d)(?:(오전|오후)\\s*)?([01]?\\d|2[0-3])\\s*"
+            "(?<!\\d)(?:(오전|오후|AM|PM)\\s*)?([01]?\\d|2[0-3])\\s*"
             + "(?::\\s*([0-5]\\d)(?!\\d)(?:\\s*(AM|PM)(?![A-Z]))?"
             + "|시(?!간)(?:\\s*([0-5]?\\d)\\s*분)?|(AM|PM)(?![A-Z]))",
             Pattern.CASE_INSENSITIVE);
@@ -60,10 +60,14 @@ final class TimelineExtraction {
             boolean allDay = clocks.isEmpty();
             String startText = event.path("startsAt").asText("").strip();
             String endText = event.path("endsAt").asText("").strip();
+            List<LocalTime> periodClocks = !endText.isEmpty() && clocks.size() == 2
+                    ? List.copyOf(clocks) : List.of();
+            Set<LocalTime> startClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getFirst());
+            Set<LocalTime> endClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getLast());
             Instant start = startText.isEmpty()
                     ? recoverSingleDate(datedEvidence, endText, clocks)
-                    : asInstant(startText, clocks, endText.isEmpty());
-            Instant end = endText.isEmpty() ? null : asInstant(endText, clocks, false);
+                    : asInstant(startText, startClocks, endText.isEmpty());
+            Instant end = endText.isEmpty() ? null : asInstant(endText, endClocks, false);
             if (!supportsDate(start, datedEvidence)
                     || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, datedEvidence)))) {
                 return Optional.empty();
