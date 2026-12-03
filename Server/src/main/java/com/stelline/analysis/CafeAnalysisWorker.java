@@ -118,14 +118,14 @@ public class CafeAnalysisWorker {
                 SET next_attempt_at = ?, source_cafe_id = COALESCE(source_cafe_id, ?)
                 WHERE payload_hash = (
                     SELECT payload_hash FROM cafe_analysis_job
-                    WHERE completed_at IS NULL AND author_name IS NOT NULL
-                    AND notification_posted_at > 0
+                    WHERE completed_at IS NULL AND notification_posted_at > 0
+                    AND (source_article_id IS NOT NULL OR author_name IS NOT NULL)
                     AND next_attempt_at <= CURRENT_TIMESTAMP
                     ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
-                RETURNING payload_hash, article_title, author_name, notification_posted_at, source_cafe_id
+                RETURNING payload_hash, article_title, author_name, notification_posted_at, source_cafe_id, source_article_id
                 """, (row, index) -> new Job(row.getString(1), row.getString(2),
-                        row.getString(3), row.getLong(4), row.getLong(5)),
+                        row.getString(3), row.getLong(4), row.getLong(5), row.getObject(6, Long.class)),
                 OffsetDateTime.now().plusMinutes(10), testCafe.id()).stream().findFirst().ifPresent(this::process);
     }
 
@@ -142,7 +142,7 @@ public class CafeAnalysisWorker {
     }
 
     private void analyze(Job job, Cafe cafe) {
-        var match = resolveArticle(job, cafe);
+        var match = job.articleId() == null ? resolveArticle(job, cafe) : knownArticle(job, cafe);
         long articleId = match.articleId();
         var detail = details.fetch(cafe.id(), articleId)
                 .filter(article -> article.body() != null && !article.body().isBlank())
@@ -161,6 +161,12 @@ public class CafeAnalysisWorker {
         var result = mapper.writeValueAsString(Map.of("articleId", articleId, "model", model,
                 "sourceCompleteness", "FULL", "analysis", output));
         persistence.complete(job.hash(), cafe.id(), cafe.test(), match, detail.body(), output, result);
+    }
+
+    private CafeNoticeArticle knownArticle(Job job, Cafe cafe) {
+        return new CafeNoticeArticle(job.articleId(), job.title(), null, job.author(),
+                Instant.ofEpochMilli(job.postedAt()),
+                "https://cafe.naver.com/f-e/cafes/" + cafe.id() + "/articles/" + job.articleId());
     }
 
     private CafeNoticeArticle resolveArticle(Job job, Cafe cafe) {
@@ -203,6 +209,6 @@ public class CafeAnalysisWorker {
     private record Cafe(long id, long menu, String name, boolean test) {
     }
 
-    private record Job(String hash, String title, String author, long postedAt, long cafeId) {
+    private record Job(String hash, String title, String author, long postedAt, long cafeId, Long articleId) {
     }
 }
