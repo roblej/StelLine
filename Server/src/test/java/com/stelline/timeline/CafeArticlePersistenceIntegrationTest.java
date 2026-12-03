@@ -168,7 +168,7 @@ class CafeArticlePersistenceIntegrationTest {
     }
 
     @Test
-    void completesArticleWithoutCreatingAnEventWhenNoDateIsSupported() {
+    void createsAnUnscheduledReviewDraftWhenNoDateIsSupported() {
         var article = new CafeNoticeArticle(5, "테스트", "", "작성자", DISCOVERED_AT,
                 "https://cafe.naver.com/tokenreffast/5");
         String output = """
@@ -182,7 +182,11 @@ class CafeArticlePersistenceIntegrationTest {
         analysis.complete(hash, 31763278, true, article, "테스트", mapper.readTree(output), output);
 
         assertThat(noticeRepository.count()).isOne();
-        assertThat(timelineEventRepository.count()).isZero();
+        assertThat(timelineEventRepository.findAll()).singleElement().satisfies(draft -> {
+            assertThat(draft.getStartsAt()).isNull();
+            assertThat(draft.getCategory()).isNull();
+            assertThat(draft.getStatus()).isEqualTo(TimelineEventStatus.DRAFT);
+        });
         assertThat(jdbc.queryForObject("SELECT completed_at IS NOT NULL FROM cafe_analysis_job WHERE payload_hash = ?",
                 Boolean.class, hash)).isTrue();
     }
@@ -217,11 +221,31 @@ class CafeArticlePersistenceIntegrationTest {
         assertThat(analysis.revalidate(31763278, article.articleId(), output)).isEqualTo(3);
         assertThat(analysis.revalidate(31763278, article.articleId(), output)).isZero();
         var notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(31763278, 7).orElseThrow();
-        var drafts = timelineEventRepository.findAllByNoticeOrderById(notice);
+        var drafts = timelineEventRepository.findAllByNoticeOrderById(notice).stream()
+                .filter(event -> event.getStartsAt() != null).toList();
         assertThat(drafts).extracting(event -> event.getStartsAt()).containsExactly(
                 Instant.parse("2026-07-27T09:00:00Z"), Instant.parse("2026-07-28T03:00:00Z"),
                 Instant.parse("2026-07-28T15:00:00Z"));
         assertThat(drafts).extracting(event -> event.isAllDay()).containsExactly(false, false, true);
+    }
+
+    @Test
+    void doesNotRestoreANoticeAfterItsUnscheduledDraftWasRejected() {
+        var article = new CafeNoticeArticle(8, "신곡 발매", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/8");
+        analysis.prepareReview(31763278, true, article);
+        var draft = timelineEventRepository.findAll().getFirst();
+        timelineEventService.reject(draft.getId(),
+                new com.stelline.timeline.dto.RejectTimelineEventRequest(draft.getVersion()));
+        String output = """
+                {"events":[{"displayTitle":"신곡 발매","category":"MUSIC_RELEASE","startsAt":"2026-07-30",
+                "allDay":true,"evidence":"2026년 7월 30일 신곡이 공개됩니다."}]}
+                """;
+        analysis.complete("d".repeat(64), 31763278, true, article,
+                "2026년 7월 30일 신곡이 공개됩니다.", mapper.readTree(output), output);
+        assertThat(analysis.revalidate(31763278, 8, mapper.readTree(output))).isZero();
+        assertThat(timelineEventRepository.findAll()).singleElement()
+                .satisfies(event -> assertThat(event.getStatus()).isEqualTo(TimelineEventStatus.REJECTED));
     }
 
     private CafeArticleCandidate candidate(long articleId) {

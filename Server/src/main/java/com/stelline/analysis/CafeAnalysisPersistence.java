@@ -34,20 +34,36 @@ public class CafeAnalysisPersistence {
     public void complete(String hash, long cafeId, boolean testSource, CafeNoticeArticle article,
                          String body, JsonNode output, String resultJson) {
         var now = Instant.now();
-        var notice = notices.findLockedBySourceCafeIdAndSourceArticleId(cafeId, article.articleId())
-                .orElseGet(() -> notices.saveAndFlush(new Notice(cafeId, article.articleId(), testSource,
-                        article.sourceUrl(), article.title(), article.summary(), SourceCompleteness.PARTIAL,
-                        article.publishedAt(), article.authorName(), now)));
+        var notice = lockOrCreateNotice(cafeId, testSource, article, now);
         if (!notice.isTimelineAnalyzed()) {
             notice.enrichSourceBody(body, now);
             saveCandidates(notice, output, article.title() + "\n" + body);
             notice.markTimelineAnalyzed(now);
+            ensureReviewDraft(notice);
         }
         jdbc.update("""
                 UPDATE cafe_analysis_job
                 SET result_json = ?, completed_at = CURRENT_TIMESTAMP
                 WHERE payload_hash = ? AND completed_at IS NULL
                 """, resultJson, hash);
+    }
+
+    @Transactional
+    public void prepareReview(long cafeId, boolean testSource, CafeNoticeArticle article) {
+        ensureReviewDraft(lockOrCreateNotice(cafeId, testSource, article, Instant.now()));
+    }
+
+    private Notice lockOrCreateNotice(long cafeId, boolean testSource, CafeNoticeArticle article, Instant now) {
+        return notices.findLockedBySourceCafeIdAndSourceArticleId(cafeId, article.articleId())
+                .orElseGet(() -> notices.saveAndFlush(new Notice(cafeId, article.articleId(), testSource,
+                        article.sourceUrl(), article.title(), article.summary(), SourceCompleteness.PARTIAL,
+                        article.publishedAt(), article.authorName(), now)));
+    }
+
+    private void ensureReviewDraft(Notice notice) {
+        if (timeline.findAllByNoticeOrderById(notice).isEmpty()) {
+            timeline.save(TimelineEvent.draft(notice, notice.getSourceTitle()));
+        }
     }
 
     @Transactional
@@ -58,6 +74,9 @@ public class CafeAnalysisPersistence {
             return 0;
         }
         var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
+        if (noticeReviewRejected(notice, existing)) {
+            return 0;
+        }
         var zone = ZoneId.of("Asia/Seoul");
         int count = 0;
         for (var candidate : TimelineExtraction.validate(output, notice.getSourceTitle() + "\n" + body)) {
@@ -79,8 +98,17 @@ public class CafeAnalysisPersistence {
         return count;
     }
 
+    private boolean noticeReviewRejected(Notice notice, java.util.List<TimelineEvent> existing) {
+        return existing.stream().anyMatch(event -> event.getStatus() == TimelineEventStatus.REJECTED
+                && event.getStartsAt() == null && event.getCategory() == null
+                && notice.getSourceTitle().equals(event.getDisplayTitle()));
+    }
+
     private void saveCandidates(Notice notice, JsonNode output, String source) {
         var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
+        if (noticeReviewRejected(notice, existing)) {
+            return;
+        }
         for (var candidate : TimelineExtraction.validate(output, source)) {
             boolean duplicate = existing.stream().anyMatch(event ->
                     candidate.category() == event.getCategory()

@@ -168,6 +168,7 @@ public class CafeAnalysisWorker {
     private void analyze(Job job, Cafe cafe) {
         var match = job.articleId() == null ? resolveArticle(job, cafe) : knownArticle(job, cafe);
         long articleId = match.articleId();
+        persistence.prepareReview(cafe.id(), cafe.test(), match);
         var detail = details.fetch(cafe.id(), articleId)
                 .filter(article -> article.body() != null && !article.body().isBlank())
                 .orElseThrow(() -> new IllegalStateException("Full cafe article body is unavailable"));
