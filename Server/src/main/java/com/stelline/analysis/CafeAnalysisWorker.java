@@ -133,12 +133,11 @@ public class CafeAnalysisWorker {
     private String analyze(Job job) {
         var match = resolveArticle(job);
         long articleId = match.articleId();
-        var detail = details.fetch(cafeId, articleId);
-        String summary = match.summary() == null ? "" : match.summary();
-        String body = detail.map(article -> article.body()).orElse(summary);
-        String completeness = detail.isPresent() ? "FULL" : (summary.isBlank() ? "TITLE_ONLY" : "SUMMARY");
+        var detail = details.fetch(cafeId, articleId)
+                .filter(article -> article.body() != null && !article.body().isBlank())
+                .orElseThrow(() -> new IllegalStateException("Full cafe article body is unavailable"));
         String source = "Title: " + job.title() + "\nPublished: " + match.publishedAt()
-                + "\nSource completeness: " + completeness + "\n\n" + body;
+                + "\n\n" + detail.body();
         String response = llm.post().uri(llmUrl).contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("model", model, "stream", false, "format", "json", "messages", new Object[] {
                         Map.of("role", "system", "content", INSTRUCTIONS),
@@ -150,7 +149,7 @@ public class CafeAnalysisWorker {
         }
         return mapper.writeValueAsString(Map.of("payloadHash", job.hash(), "articleId", articleId,
                 "title", job.title(), "sourceUrl", cafeUrl + "/" + articleId, "model", model,
-                "sourceCompleteness", completeness, "analysis", output));
+                "sourceCompleteness", "FULL", "analysis", output));
     }
 
     private CafeNoticeArticle resolveArticle(Job job) {
