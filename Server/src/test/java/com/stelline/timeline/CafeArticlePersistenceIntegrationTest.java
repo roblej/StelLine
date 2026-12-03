@@ -134,8 +134,8 @@ class CafeArticlePersistenceIntegrationTest {
                 DISCOVERED_AT, "https://cafe.naver.com/tokenreffast/4");
         String output = """
                 {"events":[
-                  {"displayTitle":"신곡","category":"MUSIC_RELEASE","startsAt":"2026-08-01",
-                   "endsAt":null,"allDay":true,"evidence":"신곡은 8월 1일 발매합니다."},
+                  {"displayTitle":"신곡","category":"MUSIC_RELEASE","startsAt":"2026-08-01T00:00:00Z",
+                   "endsAt":null,"allDay":false,"evidence":"신곡은 8월 1일 발매합니다."},
                   {"displayTitle":"판매","category":"GOODS_SALE","startsAt":"2026-08-02",
                    "endsAt":"2026-08-04","allDay":true,"evidence":"판매는 8월 2일부터 8월 4일까지입니다."},
                   {"displayTitle":"추측한 일정","category":"OFFLINE_EVENT","startsAt":"2026-08-03",
@@ -157,6 +157,7 @@ class CafeArticlePersistenceIntegrationTest {
                 .containsExactly(TimelineCategory.MUSIC_RELEASE, TimelineCategory.GOODS_SALE);
         var song = drafts.getFirst();
         assertThat(song.isAllDay()).isTrue();
+        assertThat(song.getStartsAt()).isEqualTo(Instant.parse("2026-07-31T15:00:00Z"));
         assertThat(song.getEndsAt()).isNull();
         assertThatThrownBy(() -> timelineEventService.publish(song.getId(),
                 new PublishTimelineEventRequest("신곡", null, TimelineCategory.MUSIC_RELEASE,

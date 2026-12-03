@@ -17,6 +17,8 @@ import tools.jackson.databind.JsonNode;
 final class TimelineExtraction {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final Pattern CLOCK = Pattern.compile(
+            "(?<!\\d)(?:(오전|오후)\\s*)?([01]?\\d|2[0-3])\\s*(?::\\s*([0-5]\\d)(?!\\d)|시(?!간)(?:\\s*([0-5]?\\d)\\s*분)?)");
 
     private TimelineExtraction() {
     }
@@ -41,11 +43,11 @@ final class TimelineExtraction {
                 return Optional.empty();
             }
             var category = TimelineCategory.valueOf(event.path("category").asText(""));
-            boolean allDay = event.path("allDay").asBoolean();
+            boolean allDay = !CLOCK.matcher(quote).find();
             Instant start = asInstant(event.path("startsAt").asText(""), allDay);
             String endText = event.path("endsAt").asText("");
             Instant end = endText.isBlank() ? null : asInstant(endText, allDay);
-            if (!supportsDate(start, quote)
+            if (!supportsDate(start, quote) || (!allDay && !supportsClock(start, quote))
                     || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, quote)))) {
                 return Optional.empty();
             }
@@ -56,11 +58,28 @@ final class TimelineExtraction {
     }
 
     private static Instant asInstant(String value, boolean allDay) {
-        if (allDay && value.length() == 10) {
-            return LocalDate.parse(value).atStartOfDay(SEOUL).toInstant();
+        if (allDay) {
+            LocalDate date = value.length() == 10 ? LocalDate.parse(value)
+                    : OffsetDateTime.parse(value).toLocalDate();
+            return date.atStartOfDay(SEOUL).toInstant();
         }
-        var instant = OffsetDateTime.parse(value).toInstant();
-        return allDay ? instant.atZone(SEOUL).toLocalDate().atStartOfDay(SEOUL).toInstant() : instant;
+        return OffsetDateTime.parse(value).toInstant();
+    }
+
+    private static boolean supportsClock(Instant instant, String quote) {
+        var localTime = instant.atZone(SEOUL).toLocalTime();
+        var matches = CLOCK.matcher(quote);
+        while (matches.find()) {
+            int hour = Integer.parseInt(matches.group(2));
+            if (matches.group(1) != null) {
+                hour = hour % 12 + ("오후".equals(matches.group(1)) ? 12 : 0);
+            }
+            String minutes = matches.group(3) != null ? matches.group(3) : matches.group(4);
+            if (hour == localTime.getHour() && (minutes == null ? 0 : Integer.parseInt(minutes)) == localTime.getMinute()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean supportsEndDate(Instant start, Instant end, String quote) {
