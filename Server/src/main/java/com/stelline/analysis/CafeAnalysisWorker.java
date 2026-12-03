@@ -45,8 +45,23 @@ public class CafeAnalysisWorker {
             that names this event's subject and action using details supported by the body.
             For example, keep "아라하시 타비 신의상 공개!" if it names the event;
             rewrite "일정 및 판매 재안내" as "스텔라이브 콜라보 마우스 판매" only if the body confirms it.
-            Allowed categories: GOODS_SALE, OFFLINE_EVENT, MUSIC_RELEASE, TICKET, APPLICATION,
-            ONLINE_EVENT, BROADCAST, COLLABORATION, ANNOUNCEMENT, OTHER.
+            Choose exactly one category per event. Classify the action happening on that date,
+            regardless of the article's overall subject. Split different dated actions into separate events.
+            MUSIC_RELEASE: digital music or album release, including Digital Release and 음원 발매.
+            GOODS_SALE: sale, preorder, or restock of merchandise or physical albums.
+            OFFLINE_EVENT: in-person attendance at a venue, such as a concert, popup, or fan meeting.
+            TICKET: ticket sales or presales, distinct from the event itself.
+            APPLICATION: application, registration, or entry opening and closing.
+            BROADCAST: a livestream, broadcast schedule, or a dated new outfit reveal (신의상 공개).
+            ONLINE_EVENT: another online participation or viewing event.
+            COLLABORATION: the launch or reveal of a collaboration itself.
+            ANNOUNCEMENT: a separately scheduled announcement such as a winner announcement.
+            OTHER: a dated action that does not fit any category above.
+            A specific action takes priority over COLLABORATION, ANNOUNCEMENT, and OTHER.
+            Never choose OFFLINE_EVENT without evidence that attendees physically visit a venue.
+            Example: Digital Release at 6PM in a highlight-medley article is MUSIC_RELEASE.
+            If that article also has a physical album preorder, extract it separately as GOODS_SALE.
+            Example: 아라하시 타비 신의상 공개 at 18:00 is BROADCAST.
             Use Asia/Seoul, ISO-8601 with +09:00, or YYYY-MM-DD for all-day events.
             A scheduled day with no time is allDay=true. Use null for an unspecified end.
             Evidence must be one verbatim substring containing the date or both dates for a period.
