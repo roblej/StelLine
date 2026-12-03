@@ -41,6 +41,10 @@ public class NaverCafeNoticeBoardService {
     }
 
     public List<CafeNoticeArticle> fetchPage(int page) {
+        return fetchPage(properties.cafeId(), properties.noticeMenuId(), page);
+    }
+
+    public List<CafeNoticeArticle> fetchPage(long cafeId, long menuId, int page) {
         try {
             NaverCafeBoardListResponse response = restClient.get()
                     .uri(properties.apiUrl(), uriBuilder -> uriBuilder
@@ -48,7 +52,7 @@ public class NaverCafeNoticeBoardService {
                             .queryParam("page", page)
                             .queryParam("pageSize", properties.pageSize())
                             .queryParam("viewType", "L")
-                            .build(properties.cafeId(), properties.noticeMenuId()))
+                            .build(cafeId, menuId))
                     .header("User-Agent", "StelLine-Server/0.0.1")
                     .retrieve()
                     .body(NaverCafeBoardListResponse.class);
@@ -71,7 +75,7 @@ public class NaverCafeNoticeBoardService {
                                     ? null
                                     : item.writerInfo().nickName(),
                             Instant.ofEpochMilli(item.writeDateTimestamp()),
-                            articleUrl(item.articleId())
+                            articleUrl(cafeId, item.articleId())
                     ))
                     .toList();
         } catch (RuntimeException exception) {
@@ -83,9 +87,9 @@ public class NaverCafeNoticeBoardService {
         return properties.pageSize();
     }
 
-    private String articleUrl(long articleId) {
+    private String articleUrl(long cafeId, long articleId) {
         return "https://cafe.naver.com/f-e/cafes/"
-                + properties.cafeId()
+                + cafeId
                 + "/articles/"
                 + articleId;
     }

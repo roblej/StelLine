@@ -18,9 +18,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
-import com.stelline.naver.service.CafeArticleTitleSearchService;
+import com.stelline.naver.service.NaverCafeNoticeBoardService;
 import com.stelline.naver.service.NaverCafeArticleDetailService;
-import com.stelline.notice.service.CafeArticleDraftService;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -40,9 +39,8 @@ public class CafeAnalysisWorker {
             """;
 
     private final JdbcTemplate jdbc;
-    private final CafeArticleTitleSearchService search;
+    private final NaverCafeNoticeBoardService board;
     private final NaverCafeArticleDetailService details;
-    private final CafeArticleDraftService articles;
     private final RestClient llm;
     private final RestClient delivery;
     private final JsonMapper mapper;
@@ -56,9 +54,8 @@ public class CafeAnalysisWorker {
 
     public CafeAnalysisWorker(
             JdbcTemplate jdbc,
-            CafeArticleTitleSearchService search,
+            NaverCafeNoticeBoardService board,
             NaverCafeArticleDetailService details,
-            CafeArticleDraftService articles,
             JsonMapper mapper,
             @Value("${stelline.analysis.cafe-name}") String cafeName,
             @Value("${stelline.analysis.cafe-url}") String cafeUrl,
@@ -69,15 +66,14 @@ public class CafeAnalysisWorker {
             @Value("${stelline.analysis.token}") String token
     ) {
         this.jdbc = jdbc;
-        this.search = search;
+        this.board = board;
         this.details = details;
-        this.articles = articles;
         this.mapper = mapper;
         if (cafeName.isBlank() || cafeUrl.isBlank() || cafeId <= 0 || model.isBlank() || token.isBlank()) {
             throw new IllegalArgumentException("Missing cafe analysis worker configuration");
         }
         this.cafeName = cafeName.strip();
-        this.cafeUrl = cafeUrl;
+        this.cafeUrl = cafeUrl.strip().replaceFirst("/+$", "");
         this.cafeId = cafeId;
         this.llmUrl = llmUrl;
         this.model = model;
@@ -131,24 +127,29 @@ public class CafeAnalysisWorker {
     }
 
     private String analyze(Job job) {
-        var match = search.searchExactTitle(job.title(), cafeUrl).exactMatch();
-        if (match == null) {
-            throw new IllegalStateException("Matching cafe article is unavailable");
-        }
-        long articleId = articles.articleIdFromLink(match.link());
-        var article = details.fetch(cafeId, articleId)
-                .orElseThrow(() -> new IllegalStateException("Cafe article body is unavailable"));
+        var match = board.fetchPage(cafeId, 0, 1).stream()
+                .filter(article -> job.title().equals(article.title()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Matching cafe article is unavailable"));
+        long articleId = match.articleId();
+        var detail = details.fetch(cafeId, articleId);
+        String summary = match.summary() == null ? "" : match.summary();
+        String body = detail.map(article -> article.body()).orElse(summary);
+        String completeness = detail.isPresent() ? "FULL" : (summary.isBlank() ? "TITLE_ONLY" : "SUMMARY");
+        String source = "Title: " + job.title() + "\nPublished: " + match.publishedAt()
+                + "\nSource completeness: " + completeness + "\n\n" + body;
         String response = llm.post().uri(llmUrl).contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("model", model, "stream", false, "format", "json", "messages", new Object[] {
                         Map.of("role", "system", "content", INSTRUCTIONS),
-                        Map.of("role", "user", "content", job.title() + "\n\n" + article.body())
+                        Map.of("role", "user", "content", source)
                 })).retrieve().body(String.class);
         JsonNode output = mapper.readTree(mapper.readTree(response).at("/message/content").asText());
         if (!output.path("events").isArray()) {
             throw new IllegalStateException("LLM result does not contain an events array");
         }
         return mapper.writeValueAsString(Map.of("payloadHash", job.hash(), "articleId", articleId,
-                "title", job.title(), "sourceUrl", match.link(), "model", model, "analysis", output));
+                "title", job.title(), "sourceUrl", cafeUrl + "/" + articleId, "model", model,
+                "sourceCompleteness", completeness, "analysis", output));
     }
 
     private static RestClient client(Duration timeout) {
