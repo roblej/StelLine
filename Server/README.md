@@ -263,3 +263,28 @@ Spring Security 구성이 필요하다.
 - 검색 API 호출량 제한과 운영 정책을 따라야 한다.
 - 검색 누락 시 네이버 카페 앱의 공유 버튼을 자동 조작하는 대체 경로는 아직
   구현하지 않았다.
+
+## 카페 알림 로컬 분석
+
+분석 워커는 설정한 카페 표시명의 알림을 DB 작업 큐에 넣는다. 제목으로
+검색한 글의 카페 URL을 확인하고, 글 전문을 받아 Ollama의 `/api/chat`에
+전달한다. 분석 결과는 저장한 뒤 맥북으로 전송하며, 전송에 실패하면 저장한
+결과로 재시도한다. 나머지 알림은 기존 공지 초안 경로로 처리된다.
+
+m8 백엔드에 다음 환경 변수를 설정한다.
+
+```dotenv
+CAFE_ANALYSIS_WORKER_ENABLED=true
+CAFE_ANALYSIS_CAFE_NAME=카페_표시명
+CAFE_ANALYSIS_CAFE_URL=https://cafe.naver.com/카페_주소
+CAFE_ANALYSIS_CAFE_ID=숫자_카페_ID
+CAFE_ANALYSIS_LLM_URL=http://ollama:11434/api/chat
+CAFE_ANALYSIS_MODEL=설치한_모델
+CAFE_ANALYSIS_RESULT_URL=http://맥북_사설_주소:8082/api/v1/cafe-analysis/results
+CAFE_ANALYSIS_TOKEN=공유_토큰
+```
+
+맥북 백엔드는 `CAFE_ANALYSIS_RECEIVER_ENABLED=true`와 같은
+`CAFE_ANALYSIS_TOKEN`으로 실행한다. 결과는 로컬 DB에 저장되고, 같은 토큰으로
+`GET /api/v1/cafe-analysis/results/{payloadHash}`에서 조회할 수 있다.
+전송 경로는 두 기기 사이의 사설 네트워크를 사용한다.

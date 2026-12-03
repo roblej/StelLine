@@ -33,3 +33,13 @@ stelline:
     notice-menu-id: 130
     page-size: 50
     notification-lookup-pages: 3
+  analysis:
+    worker-enabled: ${CAFE_ANALYSIS_WORKER_ENABLED:false}
+    receiver-enabled: ${CAFE_ANALYSIS_RECEIVER_ENABLED:false}
+    cafe-name: ${CAFE_ANALYSIS_CAFE_NAME:}
+    cafe-url: ${CAFE_ANALYSIS_CAFE_URL:}
+    cafe-id: ${CAFE_ANALYSIS_CAFE_ID:0}
+    llm-url: ${CAFE_ANALYSIS_LLM_URL:}
+    model: ${CAFE_ANALYSIS_MODEL:}
+    result-url: ${CAFE_ANALYSIS_RESULT_URL:}
+    token: ${CAFE_ANALYSIS_TOKEN:}

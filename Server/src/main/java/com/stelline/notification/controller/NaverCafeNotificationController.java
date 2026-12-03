@@ -2,6 +2,7 @@ package com.stelline.notification.controller;
 
 import java.time.Instant;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.stelline.analysis.CafeAnalysisWorker;
 import com.stelline.naver.dto.CafeArticleSearchResult;
 import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.naver.exception.NaverSearchException;
@@ -33,17 +35,20 @@ public class NaverCafeNotificationController {
     private final NaverCafeNoticeBoardService noticeBoardService;
     private final NaverCafeNotificationTitleExtractor titleExtractor;
     private final CafeArticleDraftService draftService;
+    private final ObjectProvider<CafeAnalysisWorker> analysisWorker;
 
     public NaverCafeNotificationController(
             CafeArticleTitleSearchService searchService,
             NaverCafeNoticeBoardService noticeBoardService,
             NaverCafeNotificationTitleExtractor titleExtractor,
-            CafeArticleDraftService draftService
+            CafeArticleDraftService draftService,
+            ObjectProvider<CafeAnalysisWorker> analysisWorker
     ) {
         this.searchService = searchService;
         this.noticeBoardService = noticeBoardService;
         this.titleExtractor = titleExtractor;
         this.draftService = draftService;
+        this.analysisWorker = analysisWorker;
     }
 
     @PostMapping
@@ -51,6 +56,11 @@ public class NaverCafeNotificationController {
             @Valid @RequestBody NaverCafeNotificationRequest notification
     ) {
         String articleTitle = titleExtractor.extract(notification);
+        CafeAnalysisWorker worker = analysisWorker.getIfAvailable();
+        if (worker != null && worker.accepts(notification.title())) {
+            worker.enqueue(notification.payloadHash(), articleTitle);
+            return new NaverCafeNotificationSearchResponse(notification.payloadHash(), null, null);
+        }
         CafeArticleSearchResult searchResult =
                 searchService.searchExactTitle(articleTitle);
         StoredCafeArticle storedArticle = storeExactMatch(searchResult);

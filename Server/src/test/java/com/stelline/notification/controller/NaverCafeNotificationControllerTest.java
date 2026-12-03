@@ -19,6 +19,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.stelline.analysis.CafeAnalysisWorker;
 import com.stelline.naver.dto.CafeArticleCandidate;
 import com.stelline.naver.dto.CafeArticleSearchResult;
 import com.stelline.naver.dto.CafeNoticeArticle;
@@ -49,6 +50,9 @@ class NaverCafeNotificationControllerTest {
 
     @MockitoBean
     private CafeArticleDraftService draftService;
+
+    @MockitoBean
+    private CafeAnalysisWorker analysisWorker;
 
     @Test
     void triggersExactTitleSearchFromAndroidNotification() throws Exception {
@@ -175,6 +179,21 @@ class NaverCafeNotificationControllerTest {
                 "스텔라이브",
                 searchedAt
         );
+    }
+
+    @Test
+    void queuesConfiguredCafeWithoutUsingProductionStorage() throws Exception {
+        given(analysisWorker.accepts("configured cafe")).willReturn(true);
+
+        mockMvc.perform(post(ENDPOINT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validPayload("configured cafe", "작성자님의 새글: 일정 공지")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payloadHash").value(PAYLOAD_HASH))
+                .andExpect(jsonPath("$.storedArticle").doesNotExist());
+
+        verify(analysisWorker).enqueue(PAYLOAD_HASH, "일정 공지");
+        verifyNoInteractions(searchService, noticeBoardService, draftService);
     }
 
     @Test

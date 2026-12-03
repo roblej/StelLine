@@ -61,6 +61,10 @@ public class CafeArticleTitleSearchService {
     }
 
     public CafeArticleSearchResult searchExactTitle(String queryTitle) {
+        return searchExactTitle(queryTitle, properties.targetCafeUrl());
+    }
+
+    public CafeArticleSearchResult searchExactTitle(String queryTitle, String targetCafeUrl) {
         requireCredentials();
 
         String normalizedQuery = normalizeText(queryTitle);
@@ -71,7 +75,7 @@ public class CafeArticleTitleSearchService {
 
         List<CafeArticleCandidate> allTargetCafeCandidates = items.stream()
                 .filter(Objects::nonNull)
-                .filter(item -> isTargetCafe(item.cafeurl()))
+                .filter(item -> isTargetCafe(item.cafeurl(), targetCafeUrl))
                 .map(item -> toCandidate(item, normalizedQuery))
                 .toList();
 
@@ -86,7 +90,7 @@ public class CafeArticleTitleSearchService {
         return new CafeArticleSearchResult(
                 queryTitle,
                 normalizedQuery,
-                properties.targetCafeUrl(),
+                targetCafeUrl,
                 exactMatch,
                 candidates,
                 Instant.now(clock)
@@ -129,8 +133,8 @@ public class CafeArticleTitleSearchService {
         );
     }
 
-    private boolean isTargetCafe(String cafeUrl) {
-        return canonicalCafeUrl(cafeUrl).equals(canonicalCafeUrl(properties.targetCafeUrl()));
+    private boolean isTargetCafe(String cafeUrl, String targetCafeUrl) {
+        return canonicalCafeUrl(cafeUrl).equals(canonicalCafeUrl(targetCafeUrl));
     }
 
     private String canonicalCafeUrl(String value) {
