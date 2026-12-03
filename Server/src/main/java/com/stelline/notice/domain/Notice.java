@@ -6,9 +6,12 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
+import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
 
 @Entity
@@ -16,8 +19,21 @@ import jakarta.persistence.Table;
 public class Notice {
 
     @Id
-    @Column(name = "source_article_id")
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "notice_id")
+    @SequenceGenerator(name = "notice_id", sequenceName = "notice_id_seq", allocationSize = 1)
+    private Long id;
+
+    @Column(name = "source_article_id", nullable = false)
     private Long sourceArticleId;
+
+    @Column(name = "source_cafe_id", nullable = false)
+    private long sourceCafeId;
+
+    @Column(name = "test_source", nullable = false)
+    private boolean testSource;
+
+    @Column(name = "timeline_analyzed_at")
+    private Instant timelineAnalyzedAt;
 
     @Column(name = "source_url", nullable = false, unique = true, columnDefinition = "TEXT")
     private String sourceUrl;
@@ -57,7 +73,9 @@ public class Notice {
     }
 
     public Notice(
+            long sourceCafeId,
             long sourceArticleId,
+            boolean testSource,
             String sourceUrl,
             String sourceTitle,
             String sourceDescription,
@@ -66,7 +84,9 @@ public class Notice {
             String authorName,
             Instant discoveredAt
     ) {
+        this.sourceCafeId = sourceCafeId;
         this.sourceArticleId = sourceArticleId;
+        this.testSource = testSource;
         this.sourceUrl = sourceUrl;
         this.sourceTitle = sourceTitle;
         this.sourceDescription = sourceDescription;
@@ -107,6 +127,18 @@ public class Notice {
     @PreUpdate
     void onUpdate() {
         updatedAt = Instant.now();
+    }
+
+    public boolean isTestSource() {
+        return testSource;
+    }
+
+    public boolean isTimelineAnalyzed() {
+        return timelineAnalyzedAt != null;
+    }
+
+    public void markTimelineAnalyzed(Instant at) {
+        timelineAnalyzedAt = at;
     }
 
     public Long getSourceArticleId() {

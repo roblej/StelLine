@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.stelline.naver.config.NaverCafeBoardProperties;
 import com.stelline.naver.dto.CafeArticleCandidate;
 import com.stelline.notice.domain.Notice;
 import com.stelline.notice.domain.SourceCompleteness;
@@ -18,13 +19,16 @@ import com.stelline.timeline.repository.TimelineEventRepository;
 class CafeArticleDraftPersistence {
 
     private final NoticeRepository noticeRepository;
+    private final long cafeId;
     private final TimelineEventRepository timelineEventRepository;
 
     CafeArticleDraftPersistence(
             NoticeRepository noticeRepository,
-            TimelineEventRepository timelineEventRepository
+            TimelineEventRepository timelineEventRepository,
+            NaverCafeBoardProperties board
     ) {
         this.noticeRepository = noticeRepository;
+        this.cafeId = board.cafeId();
         this.timelineEventRepository = timelineEventRepository;
     }
 
@@ -35,14 +39,14 @@ class CafeArticleDraftPersistence {
             Instant discoveredAt
     ) {
         var existingEvent = timelineEventRepository
-                .findFirstByNoticeSourceArticleIdOrderById(articleId);
+                .findFirstByNoticeSourceCafeIdAndNoticeSourceArticleIdOrderById(cafeId, articleId);
         if (existingEvent.isPresent()) {
             return stored(existingEvent.get(), false);
         }
 
-        Notice notice = noticeRepository.findById(articleId)
+        Notice notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(cafeId, articleId)
                 .orElseGet(() -> noticeRepository.saveAndFlush(new Notice(
-                        articleId,
+                        cafeId, articleId, false,
                         candidate.link(),
                         candidate.title(),
                         candidate.description(),
@@ -61,7 +65,7 @@ class CafeArticleDraftPersistence {
     @Transactional(readOnly = true)
     public Optional<StoredCafeArticle> findStored(long articleId) {
         return timelineEventRepository
-                .findFirstByNoticeSourceArticleIdOrderById(articleId)
+                .findFirstByNoticeSourceCafeIdAndNoticeSourceArticleIdOrderById(cafeId, articleId)
                 .map(event -> stored(event, false));
     }
 
@@ -75,11 +79,11 @@ class CafeArticleDraftPersistence {
             String authorName,
             Instant discoveredAt
     ) {
-        Notice notice = noticeRepository.findById(articleId).orElse(null);
+        Notice notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(cafeId, articleId).orElse(null);
         boolean noticeCreated = notice == null;
         if (noticeCreated) {
             notice = noticeRepository.save(new Notice(
-                    articleId,
+                    cafeId, articleId, false,
                     sourceUrl,
                     sourceTitle,
                     sourceDescription,
@@ -99,7 +103,7 @@ class CafeArticleDraftPersistence {
         }
 
         var existingEvent = timelineEventRepository
-                .findFirstByNoticeSourceArticleIdOrderById(articleId);
+                .findFirstByNoticeSourceCafeIdAndNoticeSourceArticleIdOrderById(cafeId, articleId);
         if (existingEvent.isPresent()) {
             return stored(existingEvent.get(), false);
         }

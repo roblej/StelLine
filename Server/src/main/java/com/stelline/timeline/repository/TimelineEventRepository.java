@@ -8,14 +8,17 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import com.stelline.notice.domain.Notice;
 import com.stelline.timeline.domain.TimelineEvent;
 import com.stelline.timeline.domain.TimelineEventStatus;
 
 public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Long> {
 
-    Optional<TimelineEvent> findFirstByNoticeSourceArticleIdOrderById(
-            long sourceArticleId
+    Optional<TimelineEvent> findFirstByNoticeSourceCafeIdAndNoticeSourceArticleIdOrderById(
+            long sourceCafeId, long sourceArticleId
     );
+
+    List<TimelineEvent> findAllByNoticeOrderById(Notice notice);
 
     List<TimelineEvent> findAllByStatusOrderByCreatedAtAsc(
             TimelineEventStatus status
@@ -33,7 +36,7 @@ public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Lo
             SELECT event
             FROM TimelineEvent event
             JOIN FETCH event.notice
-            WHERE event.status = :status
+            WHERE event.status = :status AND event.notice.testSource = false
             ORDER BY event.startsAt ASC, event.id ASC
             """)
     List<TimelineEvent> findPublicEvents(
@@ -44,8 +47,8 @@ public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Lo
             SELECT event
             FROM TimelineEvent event
             JOIN FETCH event.notice
-            WHERE event.status = :status
-              AND (event.endsAt IS NULL OR event.endsAt >= :from)
+            WHERE event.status = :status AND event.notice.testSource = false
+              AND COALESCE(event.endsAt, event.startsAt) >= :from
             ORDER BY event.startsAt ASC, event.id ASC
             """)
     List<TimelineEvent> findPublicEventsFrom(
@@ -57,7 +60,7 @@ public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Lo
             SELECT event
             FROM TimelineEvent event
             JOIN FETCH event.notice
-            WHERE event.status = :status
+            WHERE event.status = :status AND event.notice.testSource = false
               AND event.startsAt <= :to
             ORDER BY event.startsAt ASC, event.id ASC
             """)
@@ -70,8 +73,8 @@ public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Lo
             SELECT event
             FROM TimelineEvent event
             JOIN FETCH event.notice
-            WHERE event.status = :status
-              AND (event.endsAt IS NULL OR event.endsAt >= :from)
+            WHERE event.status = :status AND event.notice.testSource = false
+              AND COALESCE(event.endsAt, event.startsAt) >= :from
               AND event.startsAt <= :to
             ORDER BY event.startsAt ASC, event.id ASC
             """)

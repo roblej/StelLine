@@ -80,6 +80,9 @@ public class TimelineEventService {
     ) {
         TimelineEvent event = findEvent(eventId);
 
+        if (event.getNotice().isTestSource()) {
+            throw new TimelineEventStateConflictException("테스트 카페 일정은 게시할 수 없습니다.");
+        }
         if (event.getStatus() != TimelineEventStatus.DRAFT) {
             throw new TimelineEventStateConflictException(
                     "DRAFT 상태의 일정만 승인할 수 있습니다."

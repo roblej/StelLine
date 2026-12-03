@@ -59,7 +59,7 @@ public class NaverCafeNotificationController {
         CafeAnalysisWorker worker = analysisWorker.getIfAvailable();
         if (worker != null && worker.accepts(notification.title())) {
             worker.enqueue(notification.payloadHash(), article.title(), article.author(),
-                    notification.postedAtEpochMillis());
+                    notification.postedAtEpochMillis(), notification.title());
             return new NaverCafeNotificationSearchResponse(notification.payloadHash(), null, null);
         }
         CafeArticleSearchResult searchResult =

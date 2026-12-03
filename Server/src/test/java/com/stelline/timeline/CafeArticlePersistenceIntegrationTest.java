@@ -1,21 +1,28 @@
 package com.stelline.timeline;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.stelline.analysis.CafeAnalysisPersistence;
 import com.stelline.naver.dto.CafeArticleCandidate;
+import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.notice.repository.NoticeRepository;
 import com.stelline.notice.service.CafeArticleDraftService;
 import com.stelline.timeline.domain.TimelineCategory;
 import com.stelline.timeline.domain.TimelineEventStatus;
 import com.stelline.timeline.dto.PublishTimelineEventRequest;
 import com.stelline.timeline.repository.TimelineEventRepository;
+import com.stelline.timeline.exception.TimelineEventStateConflictException;
+
+import tools.jackson.databind.json.JsonMapper;
 import com.stelline.timeline.service.TimelineEventService;
 
 @SpringBootTest
@@ -107,6 +114,76 @@ class CafeArticlePersistenceIntegrationTest {
                     assertThat(draft.sourceDescription())
                             .isEqualTo("공지 목록에서 받은 요약");
                 });
+    }
+
+    @Autowired
+    private CafeAnalysisPersistence analysis;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private JsonMapper mapper;
+
+    @Test
+    void savesGroundedDayAndPeriodAsDraftsAndKeepsTestCafeSeparate() {
+        long articleId = 4;
+        draftService.saveDraftIfAbsent(candidate(articleId), DISCOVERED_AT);
+        String body = "신곡은 8월 1일 발매합니다. 판매는 8월 2일부터 8월 4일까지입니다.";
+        var article = new CafeNoticeArticle(articleId, "신곡 및 판매 안내", "", "작성자",
+                DISCOVERED_AT, "https://cafe.naver.com/tokenreffast/4");
+        String output = """
+                {"events":[
+                  {"displayTitle":"신곡","category":"MUSIC_RELEASE","startsAt":"2026-08-01",
+                   "endsAt":null,"allDay":true,"evidence":"신곡은 8월 1일 발매합니다."},
+                  {"displayTitle":"판매","category":"GOODS_SALE","startsAt":"2026-08-02",
+                   "endsAt":"2026-08-04","allDay":true,"evidence":"판매는 8월 2일부터 8월 4일까지입니다."},
+                  {"displayTitle":"추측한 일정","category":"OFFLINE_EVENT","startsAt":"2026-08-03",
+                   "endsAt":null,"allDay":true,"evidence":"신곡은 8월 1일 발매합니다."}
+                ]}
+                """;
+        String hash = "a".repeat(64);
+        jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
+                hash, article.title());
+        analysis.complete(hash, 31763278, true, article, body, mapper.readTree(output), output);
+        analysis.complete(hash, 31763278, true, article, body, mapper.readTree(output), output);
+
+        assertThat(noticeRepository.count()).isEqualTo(2);
+        var testNotice = noticeRepository.findBySourceCafeIdAndSourceArticleId(31763278, articleId)
+                .orElseThrow();
+        assertThat(testNotice.getSourceBody()).isEqualTo(body);
+        var drafts = timelineEventRepository.findAllByNoticeOrderById(testNotice);
+        assertThat(drafts).extracting(event -> event.getCategory())
+                .containsExactly(TimelineCategory.MUSIC_RELEASE, TimelineCategory.GOODS_SALE);
+        var song = drafts.getFirst();
+        assertThat(song.isAllDay()).isTrue();
+        assertThat(song.getEndsAt()).isNull();
+        assertThatThrownBy(() -> timelineEventService.publish(song.getId(),
+                new PublishTimelineEventRequest("신곡", null, TimelineCategory.MUSIC_RELEASE,
+                        song.getStartsAt(), null, true, null, null, song.getVersion())))
+                .isInstanceOf(TimelineEventStateConflictException.class);
+        assertThat(jdbc.queryForObject("SELECT completed_at IS NOT NULL FROM cafe_analysis_job WHERE payload_hash = ?",
+                Boolean.class, hash)).isTrue();
+    }
+
+    @Test
+    void completesArticleWithoutCreatingAnEventWhenNoDateIsSupported() {
+        var article = new CafeNoticeArticle(5, "테스트", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/5");
+        String output = """
+                {"events":[{"displayTitle":"테스트","category":"OTHER","startsAt":null,
+                "endsAt":null,"allDay":false,"evidence":"테스트"}]}
+                """;
+        String hash = "b".repeat(64);
+        jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
+                hash, article.title());
+
+        analysis.complete(hash, 31763278, true, article, "테스트", mapper.readTree(output), output);
+
+        assertThat(noticeRepository.count()).isOne();
+        assertThat(timelineEventRepository.count()).isZero();
+        assertThat(jdbc.queryForObject("SELECT completed_at IS NOT NULL FROM cafe_analysis_job WHERE payload_hash = ?",
+                Boolean.class, hash)).isTrue();
     }
 
     private CafeArticleCandidate candidate(long articleId) {

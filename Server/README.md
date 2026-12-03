@@ -266,29 +266,24 @@ Spring Security 구성이 필요하다.
 
 ## 카페 알림 로컬 분석
 
-분석 워커는 설정한 카페의 알림을 DB 작업 큐에 넣는다. 최근 게시판에서 제목,
-작성자, 게시 시각이 알림과 일치하는 글이 하나일 때 그 글의 전문을 조회한다.
-전문을 확보한 경우 Ollama의 `/api/chat`에서 분석해 결과를 저장하고 맥북으로
-전송한다. 전문을 읽을 수 없으면 작업을 큐에 두고 재시도한다. 전송에 실패하면
-저장한 결과로 재시도한다. 나머지 알림은 기존 공지 초안 경로로 처리된다.
+등록한 두 카페의 Android 알림은 분석 큐로 들어간다. 워커는 게시판에서 제목,
+작성자, 게시 시각이 일치하는 글이 하나일 때 그 글의 본문을 가져온다.
+Ollama가 추출한 기간과 분류, 원문의 날짜 근거를 확인해 타임라인 초안으로 저장한다.
+날짜가 확인된 하루짜리 일정도 저장하며, 일정이 없는 글은 원문만 저장한다.
+본문을 읽지 못하면 작업을 재시도한다. 테스트 카페 일정은 관리자 화면에서 볼 수
+있으며 공개 타임라인에 게시할 수 없다.
 
-m8 백엔드에 다음 환경 변수를 설정한다.
+m8 백엔드에 다음 환경 변수를 설정한다. 운영 카페 번호와 공지 메뉴는
+`stelline.naver-board`에서 가져온다.
 
 ```dotenv
 CAFE_ANALYSIS_WORKER_ENABLED=true
-CAFE_ANALYSIS_CAFE_NAME=카페_표시명
-CAFE_ANALYSIS_CAFE_URL=https://cafe.naver.com/카페_주소
-CAFE_ANALYSIS_CAFE_ID=숫자_카페_ID
+CAFE_ANALYSIS_CAFE_NAME=테스트_카페_표시명
+CAFE_ANALYSIS_CAFE_ID=테스트_카페_ID
+CAFE_ANALYSIS_PRODUCTION_CAFE_NAME=운영_카페_표시명
 CAFE_ANALYSIS_LLM_URL=http://ollama:11434/api/chat
 CAFE_ANALYSIS_MODEL=설치한_모델
-CAFE_ANALYSIS_RESULT_URL=http://맥북_사설_주소:8082/api/v1/cafe-analysis/results
-CAFE_ANALYSIS_TOKEN=공유_토큰
 ```
-
-맥북 백엔드는 `CAFE_ANALYSIS_RECEIVER_ENABLED=true`와 같은
-`CAFE_ANALYSIS_TOKEN`으로 실행한다. 결과는 로컬 DB에 저장되고, 같은 토큰으로
-`GET /api/v1/cafe-analysis/results/{payloadHash}`에서 조회할 수 있다.
-전송 경로는 두 기기 사이의 사설 네트워크를 사용한다.
 
 ### 로그인 권한이 필요한 본문
 

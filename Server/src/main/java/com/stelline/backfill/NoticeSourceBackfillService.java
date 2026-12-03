@@ -53,7 +53,7 @@ public class NoticeSourceBackfillService {
         int missing = 0;
         int failed = 0;
 
-        for (Notice notice : noticeRepository.findAll()) {
+        for (Notice notice : noticeRepository.findAllBySourceCafeId(properties.cafeId())) {
             scanned++;
             if (notice.getSourceBody() != null && !notice.getSourceBody().isBlank()) {
                 skipped++;
@@ -81,7 +81,7 @@ public class NoticeSourceBackfillService {
 
     @Transactional
     void saveBody(long articleId, String body) {
-        noticeRepository.findById(articleId).ifPresent(notice -> {
+        noticeRepository.findBySourceCafeIdAndSourceArticleId(properties.cafeId(), articleId).ifPresent(notice -> {
             notice.enrichSourceBody(body, Instant.now(clock));
             noticeRepository.save(notice);
         });
