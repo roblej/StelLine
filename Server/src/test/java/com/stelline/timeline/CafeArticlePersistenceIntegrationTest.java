@@ -63,7 +63,7 @@ class CafeArticlePersistenceIntegrationTest {
     }
 
     @Test
-    void exposesEventOnlyAfterAdministratorPublishesDraft() {
+    void exposesEventBetweenPublicationAndRejection() {
         var stored = draftService.saveDraftIfAbsent(candidate(1044142L), DISCOVERED_AT);
 
         assertThat(timelineEventService.findPublished(null, null)).isEmpty();
@@ -92,6 +92,12 @@ class CafeArticlePersistenceIntegrationTest {
                 ))
                 .extracting(event -> event.articleId())
                 .containsExactly(1044142L);
+
+        var rejected = timelineEventService.reject(published.id(),
+                new com.stelline.timeline.dto.RejectTimelineEventRequest(published.version()));
+        assertThat(rejected.status()).isEqualTo(TimelineEventStatus.REJECTED);
+        assertThat(rejected.publishedAt()).isEqualTo(published.publishedAt());
+        assertThat(timelineEventService.findPublished(null, null)).isEmpty();
     }
 
     @Test

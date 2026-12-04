@@ -120,9 +120,9 @@ public class TimelineEventService {
             RejectTimelineEventRequest request
     ) {
         TimelineEvent event = findEvent(eventId);
-        if (event.getStatus() != TimelineEventStatus.DRAFT) {
+        if (event.getStatus() != TimelineEventStatus.DRAFT && event.getStatus() != TimelineEventStatus.PUBLISHED) {
             throw new TimelineEventStateConflictException(
-                    "DRAFT 상태의 일정만 반려할 수 있습니다."
+                    "초안 또는 게시된 일정만 반려할 수 있습니다."
             );
         }
         if (event.getVersion() != request.version()) {
