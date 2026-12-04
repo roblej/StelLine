@@ -1,26 +1,13 @@
 # StelLine Server
 
-Android 알림에서 추출한 게시글 제목으로 스텔라이브 네이버 카페의 공개 검색
-결과를 조회하고, 카페 URL과 정규화된 제목이 모두 같은 글을 찾은 뒤 검수용
-타임라인 초안을 PostgreSQL에 저장하는 Spring Boot 서버다. 애플리케이션명과
-Gradle 프로젝트명은 `stelline-server`다.
+이 문서의 실행 명령과 API는 [운영 브랜치 `production`](https://github.com/roblej/StelLine-BE/tree/production)을 기준으로 합니다.
 
-## 동작 범위
+네이버 카페 공지를 수집하고 PostgreSQL에 타임라인 초안을 저장하는 Spring Boot 서버입니다. 애플리케이션명과 Gradle 프로젝트명은 `stelline-server`입니다.
 
-1. Android 앱이 알림 작성자가 `스텔라이브`인지 확인한다.
-2. Android 앱이 수집 payload를 서버의 알림 수신 API로 전달한다.
-3. 서버가 네이버 카페글 검색 API를 최신순으로 최대 100건 조회한다.
-4. `.env`의 `NAVER_TARGET_CAFE_URL`에 설정한 카페 결과만 남긴다.
-5. HTML 강조 태그, HTML 엔티티, 유니코드 형식, 연속 공백을 정리한 제목이
-   정확히 일치하면 `exactMatch`로 반환한다.
-6. 원문 링크에서 게시글 번호를 추출하고, 처음 발견한 글이면 `notice`와
-   `timeline_event(DRAFT)`를 저장한다.
-7. 이미 저장된 게시글 번호면 기존 초안을 반환하고 새 행을 만들지 않는다.
-8. 공지사항 메뉴에서 같은 게시글 번호를 찾아 작성자·게시 시각·요약문을
-   보강한다. 메뉴 조회가 실패해도 검색 결과만으로 초안 저장은 계속한다.
+## 알림 처리
 
-네이버 공개 검색 응답에는 작성자 정보가 없으므로 서버는 작성자가
-`스텔라이브`인지 검증하지 않는다.
+- 분석 워커가 활성화되어 있고 알림의 카페명이 설정과 일치하면 작업을 분석 큐에 등록합니다. 워커는 게시글을 식별해 제목과 본문을 분석합니다. 설정은 [카페 알림 로컬 분석](#카페-알림-로컬-분석)을 참고하세요.
+- 그 외에는 네이버 공개 검색 결과에서 대상 카페와 정규화된 제목이 정확히 일치하는 게시글을 찾습니다. 게시글 번호로 중복을 확인하고, 공지 목록에 같은 번호가 있으면 작성자와 게시 시각 등의 정보를 보강해 초안을 저장합니다.
 
 ## 준비
 
@@ -52,8 +39,9 @@ docker compose ps
 데이터는 `server_stelline-postgres-data` 볼륨에 저장되므로 컨테이너를 다시
 만들어도 유지된다. 서버 시작 시 Flyway가 다음 테이블을 생성한다.
 
- - `notice`: 네이버 게시글 번호를 PK로 사용하고 원문 제목·링크·검색 설명을 보관
+- `notice`: 네이버 게시글 번호를 PK로 사용하고 원문 제목·링크·검색 설명을 보관
 - `timeline_event`: 공개 제목, 분류, 시작/종료 시각, 상태와 승인 정보를 보관
+- `cafe_analysis_job`: 카페 알림 분석 작업과 처리 상태를 보관
 
 공지 하나에서 일정이 여러 개 나올 수 있으므로 두 테이블을 분리했다.
 
@@ -129,6 +117,8 @@ curl 'http://localhost:8080/api/v1/notifications/naver-cafe' \
   }'
 ```
 
+이 절의 응답 예시는 공개 검색 경로를 기준으로 합니다. 분석 큐에 등록된 알림은 응답의 `searchResult`와 `storedArticle`이 모두 `null`이며, 워커가 이후에 초안을 저장합니다.
+
 실제 네이버 카페 알림은 `title`에 카페명, `text` 또는 `bigText`에
 `작성자님의 새글: 게시글 제목` 형식이 들어온다. 서버는 이 형식에서 게시글
 제목을 추출해 기존 제목 검색 서비스에 전달한다. 응답의
@@ -172,15 +162,16 @@ curl 'http://localhost:8080/api/v1/notifications/naver-cafe' \
 
 ## 초안 확인과 승인
 
-관리자 타임라인 목록(초안·게시됨 포함):
+관리자 타임라인 목록(초안·게시됨·반려 포함):
 
 ```shell
 curl 'http://localhost:8080/api/v1/admin/timeline-events'
 ```
 
-관리자 화면에서 초안과 게시된 일정을 수정할 수 있다. 요청에는 조회 응답의
-`version`을 그대로 보내야 하며, 게시된 일정은 게시 상태를 유지하고 초안은
-초안 상태를 유지한다.
+일정 수정은 기존 상태를 유지한다. 요청에는 조회 응답의 `version`을
+그대로 보낸다. API의 `startsAt`과 `endsAt`은 시간대 오프셋이 포함된 ISO
+시각을 받으며, 종료일이 없으면 `endsAt`에 `null`을 보낸다. 관리자 화면에서
+연월일만 입력하면 브라우저 시간대의 자정으로 변환해 전송한다.
 
 ```shell
 curl 'http://localhost:8080/api/v1/admin/timeline-events/1' \
@@ -199,8 +190,7 @@ curl 'http://localhost:8080/api/v1/admin/timeline-events/1' \
   }'
 ```
 
-검색 API만으로는 기간과 분류를 알 수 없으므로 승인 요청에서 관리자가 직접
-확인한 값을 보낸다. `endsAt`은 종료 시각이 불명확하면 생략할 수 있다.
+승인 요청에서는 관리자가 검수한 기간과 분류를 보낸다. 종료일이 없으면 `endsAt`을 생략할 수 있다.
 
 ```shell
 curl 'http://localhost:8080/api/v1/admin/timeline-events/1/publish' \
@@ -221,6 +211,19 @@ curl 'http://localhost:8080/api/v1/admin/timeline-events/1/publish' \
 
 승인하면 상태가 `DRAFT`에서 `PUBLISHED`로 바뀐다. `version`은 다른 관리자
 변경을 덮어쓰지 않기 위한 값이며, 초안 조회 응답의 값을 그대로 보내야 한다.
+
+초안을 반려하거나 이미 게시된 일정을 내리려면 다음 요청을 보낸다. 상태가
+`REJECTED`로 바뀌고 공개 목록에서 제외된다.
+
+```shell
+curl 'http://localhost:8080/api/v1/admin/timeline-events/1/reject' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{"version":1}'
+```
+
+수동 검수는 원문에 기록된다. 같은 원문을 분석하는 작업이 늦게 끝나더라도
+검수한 일정과 별도로 초안을 다시 만들지 않는다.
 
 공개 API는 `PUBLISHED` 일정만 반환한다.
 
@@ -263,3 +266,34 @@ Spring Security 구성이 필요하다.
 - 검색 API 호출량 제한과 운영 정책을 따라야 한다.
 - 검색 누락 시 네이버 카페 앱의 공유 버튼을 자동 조작하는 대체 경로는 아직
   구현하지 않았다.
+
+## 카페 알림 로컬 분석
+
+설정한 운영 카페와 테스트 카페의 Android 알림은 분석 큐로 들어간다. 워커는 게시판에서 제목,
+작성자, 게시 시각이 일치하는 글이 하나일 때 그 글의 본문을 가져온다.
+Ollama가 추출한 기간과 분류, 원문의 날짜 근거를 확인해 타임라인 초안으로 저장한다.
+날짜가 확인된 하루짜리 일정도 저장한다. 본문을 읽지 못하거나 유효한 일정이
+없으면 제목만 있는 승인 대기 초안을 남긴다. 본문을 읽지 못한 작업은 재시도한다. 테스트 카페 일정은 관리자 화면에서 볼 수
+있으며 공개 타임라인에 게시할 수 없다.
+
+m8 백엔드에 다음 환경 변수를 설정한다. 운영 카페 번호와 공지 메뉴는
+`stelline.naver-board`에서 가져온다.
+
+```dotenv
+CAFE_ANALYSIS_WORKER_ENABLED=true
+CAFE_ANALYSIS_CAFE_NAME=테스트_카페_표시명
+CAFE_ANALYSIS_CAFE_ID=테스트_카페_ID
+CAFE_ANALYSIS_PRODUCTION_CAFE_NAME=운영_카페_표시명
+CAFE_ANALYSIS_LLM_URL=http://ollama:11434/api/chat
+CAFE_ANALYSIS_MODEL=설치한_모델
+```
+
+### 로그인 권한이 필요한 본문
+
+공개 상세 조회가 401 또는 403이면, `CAFE_ARTICLE_BROWSER_URL`과
+`CAFE_ARTICLE_BROWSER_TOKEN`이 설정된 서버는 로그인한 Chromium 프로필을
+통해 동일한 카페 ID와 글 번호로 다시 조회한다. m8의
+`ops/naver_browser_reader.py`는 지정한 Docker 브리지에만 바인딩하고 고정
+카페 ID 목록과 토큰을 확인한다. 브라우저의 디버깅 포트는 m8의 루프백에 두고,
+로그인 화면이 필요할 때 SSH 터널로 접근한다. 로그인 세션은 해당 Chromium
+프로필에 보관된다.
