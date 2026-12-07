@@ -18,19 +18,36 @@ public class NaverCafeNotificationTitleExtractor {
             "^\\s*(.+?)님의\\s*새글\\s*:\\s*(.+?)\\s*$"
     );
 
+    private static final Pattern BOARD_NEW_ARTICLE_PATTERN = Pattern.compile(
+            "^\\s*\\[(.+?)\\]\\s*게시판\\s*새글\\s*:\\s*(.+?)\\s*$"
+    );
+
     public String extract(NaverCafeNotificationRequest notification) {
         return extractArticle(notification).title();
     }
 
     public Article extractArticle(NaverCafeNotificationRequest notification) {
         for (String candidate : candidates(notification)) {
-            Matcher matcher = NEW_ARTICLE_PATTERN.matcher(candidate);
-            if (matcher.matches() && StringUtils.hasText(matcher.group(1))
-                    && StringUtils.hasText(matcher.group(2))) {
-                return new Article(matcher.group(1).strip(), matcher.group(2).strip());
+            Article article = extractFromCandidate(candidate);
+            if (article != null) {
+                return article;
             }
         }
         throw new NotificationTitleExtractionException();
+    }
+
+    private Article extractFromCandidate(String candidate) {
+        Matcher authorMatcher = NEW_ARTICLE_PATTERN.matcher(candidate);
+        if (authorMatcher.matches() && StringUtils.hasText(authorMatcher.group(1))
+                && StringUtils.hasText(authorMatcher.group(2))) {
+            return new Article(authorMatcher.group(1).strip(), authorMatcher.group(2).strip());
+        }
+        Matcher boardMatcher = BOARD_NEW_ARTICLE_PATTERN.matcher(candidate);
+        if (boardMatcher.matches() && StringUtils.hasText(boardMatcher.group(1))
+                && StringUtils.hasText(boardMatcher.group(2))) {
+            return new Article(null, boardMatcher.group(2).strip());
+        }
+        return null;
     }
 
     public record Article(String author, String title) {

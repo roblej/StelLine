@@ -16,7 +16,7 @@ class NaverCafeNotificationTitleExtractorTest {
             new NaverCafeNotificationTitleExtractor();
 
     @Test
-    void extractsArticleTitleFromRealNotificationTextFormat() {
+    void extractsArticleTitleFromAuthorNewPostFormat() {
         var notification = notification(
                 "테스트 카페",
                 "테스트작성자님의 새글: 테스트 게시글",
@@ -25,6 +25,78 @@ class NaverCafeNotificationTitleExtractorTest {
         );
 
         assertThat(extractor.extract(notification)).isEqualTo("테스트 게시글");
+    }
+
+    @Test
+    void extractsArticleTitleFromAuthorNewPostFormatWithShortTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "테인님의 새글: 테스트",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("테스트");
+    }
+
+    @Test
+    void extractsSingleCharacterTitleFromAuthorFormat() {
+        var notification = notification(
+                "테스트 카페",
+                "테인님의 새글: 아",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("아");
+    }
+
+    @Test
+    void extractsArticleTitleFromBoardNewPostFormat() {
+        var notification = notification(
+                "appdevtest",
+                "[자유게시판] 게시판 새글: 아",
+                "[자유게시판] 게시판 새글: 아",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("아");
+    }
+
+    @Test
+    void extractsSingleCharacterTitleFromBoardFormat() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 아",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("아");
+    }
+
+    @Test
+    void usesTextCandidateWhenBigTextIsEmpty() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 공지",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("공지");
+    }
+
+    @Test
+    void prefersBigTextCandidateOverText() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 텍스트후보제목",
+                "작성자님의 새글: bigText후보제목",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("bigText후보제목");
     }
 
     @Test
@@ -41,10 +113,158 @@ class NaverCafeNotificationTitleExtractorTest {
     }
 
     @Test
+    void usesBoardTextLineWhenExpandedTextIsMissing() {
+        var notification = notification(
+                "테스트 카페",
+                "",
+                "",
+                List.of("[자유게시판] 게시판 새글: 예약 방법")
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("예약 방법");
+    }
+
+    @Test
+    void stripsSurroundingWhitespaceFromBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "  [자유게시판] 게시판 새글:   아  ",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("아");
+    }
+
+    @Test
+    void stripsSurroundingWhitespaceFromAuthorTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "  테인님의 새글:   테스트  ",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("테스트");
+    }
+
+    @Test
+    void preservesInternalWhitespaceInTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 공지   안내",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("공지   안내");
+    }
+
+    @Test
+    void preservesColonInBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 공지: 예약 방법",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("공지: 예약 방법");
+    }
+
+    @Test
+    void preservesBracketInBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: [공지] 일정 안내",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("[공지] 일정 안내");
+    }
+
+    @Test
+    void preservesNewPostWordInBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 새글 정리",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("새글 정리");
+    }
+
+    @Test
+    void preservesColonAndNewPostWordInBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글: 새글: 테스트",
+                "",
+                List.of()
+        );
+
+        assertThat(extractor.extract(notification)).isEqualTo("새글: 테스트");
+    }
+
+    @Test
+    void rejectsEmptyBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글:",
+                "",
+                List.of()
+        );
+
+        assertThatThrownBy(() -> extractor.extract(notification))
+                .isInstanceOf(NotificationTitleExtractionException.class);
+    }
+
+    @Test
+    void rejectsWhitespaceOnlyBoardTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 게시판 새글:   ",
+                "",
+                List.of()
+        );
+
+        assertThatThrownBy(() -> extractor.extract(notification))
+                .isInstanceOf(NotificationTitleExtractionException.class);
+    }
+
+    @Test
+    void rejectsEmptyAuthorTitle() {
+        var notification = notification(
+                "테스트 카페",
+                "테인님의 새글:",
+                "",
+                List.of()
+        );
+
+        assertThatThrownBy(() -> extractor.extract(notification))
+                .isInstanceOf(NotificationTitleExtractionException.class);
+    }
+
+    @Test
     void rejectsUnrecognizedNotificationFormat() {
         var notification = notification(
                 "테스트 카페",
                 "새 댓글이 등록되었습니다.",
+                "",
+                List.of()
+        );
+
+        assertThatThrownBy(() -> extractor.extract(notification))
+                .isInstanceOf(NotificationTitleExtractionException.class);
+    }
+
+    @Test
+    void rejectsBoardTextWithoutNewPostMarker() {
+        var notification = notification(
+                "테스트 카페",
+                "[자유게시판] 공지사항 안내",
                 "",
                 List.of()
         );
