@@ -21,6 +21,23 @@ public final class NaverCafeNotificationListener extends NotificationListenerSer
     private static final ExecutorService FILE_EXECUTOR =
             Executors.newSingleThreadExecutor();
 
+    private FailedNotificationRetryWorker retryWorker;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        retryWorker = new FailedNotificationRetryWorker(this);
+        retryWorker.start();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (retryWorker != null) {
+            retryWorker.stop();
+        }
+        super.onDestroy();
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification statusBarNotification) {
         if (statusBarNotification == null || statusBarNotification.getNotification() == null) {
@@ -54,6 +71,9 @@ public final class NaverCafeNotificationListener extends NotificationListenerSer
                     );
                 }
                 addDeliveryResult(payload, delivery);
+                if ("FAILED".equals(delivery.status)) {
+                    FailedNotificationRetryWorker.recordFailure(getApplicationContext(), payload);
+                }
                 NotificationLogStore.append(getApplicationContext(), payload);
                 Intent updated = new Intent(ACTION_LOG_UPDATED);
                 updated.setPackage(getPackageName());
