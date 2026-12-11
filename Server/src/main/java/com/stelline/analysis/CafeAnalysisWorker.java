@@ -6,7 +6,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -143,7 +142,7 @@ public class CafeAnalysisWorker {
                 WHERE payload_hash = (
                     SELECT payload_hash FROM cafe_analysis_job
                     WHERE completed_at IS NULL AND notification_posted_at > 0
-                    AND (source_article_id IS NOT NULL OR author_name IS NOT NULL)
+                    AND (source_cafe_id IS NOT NULL OR author_name IS NOT NULL)
                     AND next_attempt_at <= CURRENT_TIMESTAMP
                     ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
@@ -195,31 +194,29 @@ public class CafeAnalysisWorker {
     }
 
     private CafeNoticeArticle resolveArticle(Job job, Cafe cafe) {
-        if (job.postedAt() <= 0 || job.author() == null) {
-            throw new IllegalStateException("Notification lacks article identity metadata");
+        if (job.postedAt() <= 0) {
+            throw new IllegalStateException("Notification lacks a posting time");
         }
         Instant notified = Instant.ofEpochMilli(job.postedAt());
         Instant earliest = notified.minus(Duration.ofMinutes(15));
         Instant latest = notified.plusSeconds(5);
         Map<Long, CafeNoticeArticle> matches = new LinkedHashMap<>();
-        var menus = cafe.menu() == 0 ? List.of(0L) : List.of(cafe.menu(), 0L);
-        for (long menu : menus) {
-            for (int page = 1; page <= 3; page++) {
-                var articles = board.fetchPage(cafe.id(), menu, page);
-                if (articles.isEmpty()) {
-                    break;
-                }
-                for (var article : articles) {
-                    if (job.title().equals(article.title()) && job.author().equals(article.authorName())
-                            && !article.publishedAt().isBefore(earliest)
-                            && !article.publishedAt().isAfter(latest)) {
-                        matches.putIfAbsent(article.articleId(), article);
-                    }
+        for (int page = 1; page <= 3; page++) {
+            var articles = board.fetchPage(cafe.id(), cafe.menu(), page);
+            if (articles.isEmpty()) {
+                break;
+            }
+            for (var article : articles) {
+                if (job.title().equals(article.title())
+                        && (job.author() == null || job.author().equals(article.authorName()))
+                        && !article.publishedAt().isBefore(earliest)
+                        && !article.publishedAt().isAfter(latest)) {
+                    matches.putIfAbsent(article.articleId(), article);
                 }
             }
         }
         if (matches.size() != 1) {
-            throw new IllegalStateException("Expected one article matching title, author, and notification time");
+            throw new IllegalStateException("Expected one article matching the notification");
         }
         return matches.values().iterator().next();
     }
