@@ -205,6 +205,131 @@ class CafeArticleTitleSearchServiceTest {
         )).isEqualTo("A 이벤트");
     }
 
+    @Test
+    void stripsAsciiEllipsisFromSearchQueryAndMatchesFullTitlePrefix() {
+        server.expect(request -> {
+                    var params = UriComponentsBuilder.fromUri(request.getURI())
+                            .build()
+                            .getQueryParams();
+                    assertThat(URLDecoder.decode(params.getFirst("query"), StandardCharsets.UTF_8))
+                            .isEqualTo("새 굿즈 이벤트");
+                })
+                .andRespond(withSuccess("""
+                        {
+                          "items": [
+                            {
+                              "title": "새 굿즈 이벤트 사전 예약 안내",
+                              "link": "https://cafe.naver.com/tteokbokk1/1044200",
+                              "description": "",
+                              "cafename": "스텔라이브",
+                              "cafeurl": "https://cafe.naver.com/tteokbokk1"
+                            }
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = service.searchExactTitle("새 굿즈 이벤트...");
+
+        assertThat(result.exactMatch()).isNotNull();
+        assertThat(result.exactMatch().title()).isEqualTo("새 굿즈 이벤트 사전 예약 안내");
+        assertThat(result.exactMatch().exactTitleMatch()).isTrue();
+        server.verify();
+    }
+
+    @Test
+    void stripsUnicodeEllipsisFromSearchQueryAndMatchesFullTitlePrefix() {
+        server.expect(request -> {
+                    var params = UriComponentsBuilder.fromUri(request.getURI())
+                            .build()
+                            .getQueryParams();
+                    assertThat(URLDecoder.decode(params.getFirst("query"), StandardCharsets.UTF_8))
+                            .isEqualTo("새 굿즈 이벤트");
+                })
+                .andRespond(withSuccess("""
+                        {
+                          "items": [
+                            {
+                              "title": "새 굿즈 이벤트 사전 예약 안내",
+                              "link": "https://cafe.naver.com/tteokbokk1/1044201",
+                              "description": "",
+                              "cafename": "스텔라이브",
+                              "cafeurl": "https://cafe.naver.com/tteokbokk1"
+                            }
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = service.searchExactTitle("새 굿즈 이벤트…");
+
+        assertThat(result.exactMatch()).isNotNull();
+        assertThat(result.exactMatch().link()).isEqualTo("https://cafe.naver.com/tteokbokk1/1044201");
+        server.verify();
+    }
+
+    @Test
+    void prefersExactMatchOverPrefixMatchForTruncatedQuery() {
+        server.expect(request -> {
+                })
+                .andRespond(withSuccess("""
+                        {
+                          "items": [
+                            {
+                              "title": "새 굿즈... 추가 안내",
+                              "link": "https://cafe.naver.com/tteokbokk1/201",
+                              "description": "",
+                              "cafename": "스텔라이브",
+                              "cafeurl": "https://cafe.naver.com/tteokbokk1"
+                            },
+                            {
+                              "title": "새 굿즈...",
+                              "link": "https://cafe.naver.com/tteokbokk1/202",
+                              "description": "",
+                              "cafename": "스텔라이브",
+                              "cafeurl": "https://cafe.naver.com/tteokbokk1"
+                            }
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = service.searchExactTitle("새 굿즈...");
+
+        assertThat(result.exactMatch()).isNotNull();
+        assertThat(result.exactMatch().link()).isEqualTo("https://cafe.naver.com/tteokbokk1/202");
+        server.verify();
+    }
+
+    @Test
+    void doesNotPrefixMatchArbitraryTitlesWhenQueryIsOnlyEllipsis() {
+        server.expect(request -> {
+                    var params = UriComponentsBuilder.fromUri(request.getURI())
+                            .build()
+                            .getQueryParams();
+                    assertThat(URLDecoder.decode(params.getFirst("query"), StandardCharsets.UTF_8))
+                            .isEqualTo("...");
+                })
+                .andRespond(withSuccess("""
+                        {
+                          "items": [
+                            {
+                              "title": "임의의 공지 제목",
+                              "link": "https://cafe.naver.com/tteokbokk1/301",
+                              "description": "",
+                              "cafename": "스텔라이브",
+                              "cafeurl": "https://cafe.naver.com/tteokbokk1"
+                            }
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        var result = service.searchExactTitle("...");
+
+        assertThat(result.exactMatch()).isNull();
+        assertThat(result.candidates())
+                .singleElement()
+                .satisfies(candidate -> assertThat(candidate.exactTitleMatch()).isFalse());
+        server.verify();
+    }
+
     private NaverSearchProperties properties(String clientId, String clientSecret) {
         return new NaverSearchProperties(
                 clientId,

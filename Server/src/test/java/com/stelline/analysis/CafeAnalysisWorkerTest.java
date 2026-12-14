@@ -1,0 +1,137 @@
+package com.stelline.analysis;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import com.stelline.naver.config.NaverCafeBoardProperties;
+import com.stelline.naver.dto.CafeNoticeArticle;
+import com.stelline.naver.service.NaverCafeArticleDetailService;
+import com.stelline.naver.service.NaverCafeNoticeBoardService;
+
+import tools.jackson.databind.json.JsonMapper;
+
+class CafeAnalysisWorkerTest {
+
+    private static final long CAFE_ID = 29424353L;
+    private static final long MENU_ID = 33L;
+    private static final Instant PUBLISHED_AT = Instant.parse("2026-07-26T07:55:00Z");
+    private static final long POSTED_AT = Instant.parse("2026-07-26T08:00:00Z").toEpochMilli();
+
+    private NaverCafeNoticeBoardService board;
+    private CafeAnalysisWorker worker;
+
+    @BeforeEach
+    void setUp() {
+        board = mock(NaverCafeNoticeBoardService.class);
+        worker = new CafeAnalysisWorker(
+                mock(JdbcTemplate.class),
+                board,
+                mock(NaverCafeArticleDetailService.class),
+                mock(CafeAnalysisPersistence.class),
+                JsonMapper.builder().build(),
+                new NaverCafeBoardProperties("https://apis.naver.com", CAFE_ID, MENU_ID, 20, 2),
+                "test-cafe",
+                99999999L,
+                "production-cafe",
+                URI.create("http://localhost:11434/api/chat"),
+                "test-model"
+        );
+    }
+
+    @Test
+    void resolvesExactTitleMatch() {
+        var article = article(101L, "스텔라이브 콜라보 카페 안내");
+        stubPage1(article);
+
+        var resolved = worker.resolveArticle("스텔라이브 콜라보 카페 안내", "작성자", POSTED_AT, CAFE_ID, MENU_ID);
+
+        assertThat(resolved).isEqualTo(article);
+    }
+
+    @Test
+    void resolvesTruncatedAsciiEllipsisTitleToFullArticle() {
+        var article = article(102L, "스텔라이브 콜라보 카페 사전 예약 및 굿즈 판매 일정 안내");
+        stubPage1(article);
+
+        var resolved = worker.resolveArticle("스텔라이브 콜라보 카페 사전 예약...", "작성자", POSTED_AT, CAFE_ID, MENU_ID);
+
+        assertThat(resolved).isEqualTo(article);
+    }
+
+    @Test
+    void resolvesTruncatedUnicodeEllipsisTitleToFullArticle() {
+        var article = article(103L, "스텔라이브 콜라보 카페 사전 예약 및 굿즈 판매 일정 안내");
+        stubPage1(article);
+
+        var resolved = worker.resolveArticle("스텔라이브 콜라보 카페 사전 예약…", "작성자", POSTED_AT, CAFE_ID, MENU_ID);
+
+        assertThat(resolved).isEqualTo(article);
+    }
+
+    @Test
+    void prefersExactMatchOverPrefixMatchWhenBothExist() {
+        var exact = article(104L, "공지...");
+        var longer = article(105L, "공지... 추가 안내");
+        stubPage1(longer, exact);
+
+        var resolved = worker.resolveArticle("공지...", "작성자", POSTED_AT, CAFE_ID, MENU_ID);
+
+        assertThat(resolved).isEqualTo(exact);
+    }
+
+    @Test
+    void doesNotPrefixMatchWhenTitleIsNotTruncated() {
+        stubPage1(article(106L, "새 굿즈 이벤트 추가 안내"));
+
+        assertThatThrownBy(() -> worker.resolveArticle("새 굿즈 이벤트", "작성자", POSTED_AT, CAFE_ID, MENU_ID))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void doesNotMatchArbitraryArticleWhenTitleIsOnlyEllipsis() {
+        stubPage1(article(107L, "아무 공지 제목"));
+
+        assertThatThrownBy(() -> worker.resolveArticle("...", "작성자", POSTED_AT, CAFE_ID, MENU_ID))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> worker.resolveArticle("…", "작성자", POSTED_AT, CAFE_ID, MENU_ID))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void rejectsAmbiguousTruncatedPrefixMatches() {
+        stubPage1(
+                article(108L, "스텔라이브 팝업스토어 입장 안내"),
+                article(109L, "스텔라이브 팝업스토어 굿즈 목록")
+        );
+
+        assertThatThrownBy(() -> worker.resolveArticle("스텔라이브 팝업스토어...", "작성자", POSTED_AT, CAFE_ID, MENU_ID))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    private void stubPage1(CafeNoticeArticle... articles) {
+        when(board.fetchPage(CAFE_ID, MENU_ID, 1)).thenReturn(List.of(articles));
+        when(board.fetchPage(CAFE_ID, MENU_ID, 2)).thenReturn(List.of());
+        when(board.fetchPage(CAFE_ID, MENU_ID, 3)).thenReturn(List.of());
+    }
+
+    private CafeNoticeArticle article(long id, String title) {
+        return new CafeNoticeArticle(
+                id,
+                title,
+                "요약",
+                "작성자",
+                PUBLISHED_AT,
+                "https://cafe.naver.com/f-e/cafes/" + CAFE_ID + "/articles/" + id
+        );
+    }
+}

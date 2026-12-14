@@ -64,7 +64,9 @@ public class CafeArticleTitleSearchService {
         requireCredentials();
 
         String normalizedQuery = normalizeText(queryTitle);
-        NaverCafeSearchResponse response = requestNaver(queryTitle);
+        String truncatedPrefix = truncatedPrefix(normalizedQuery);
+        String searchQuery = truncatedPrefix != null ? truncatedPrefix : queryTitle;
+        NaverCafeSearchResponse response = requestNaver(searchQuery);
         List<Item> items = response == null || response.items() == null
                 ? List.of()
                 : response.items();
@@ -72,13 +74,16 @@ public class CafeArticleTitleSearchService {
         List<CafeArticleCandidate> allTargetCafeCandidates = items.stream()
                 .filter(Objects::nonNull)
                 .filter(item -> isTargetCafe(item.cafeurl()))
-                .map(item -> toCandidate(item, normalizedQuery))
+                .map(item -> toCandidate(item, normalizedQuery, truncatedPrefix))
                 .toList();
 
         CafeArticleCandidate exactMatch = allTargetCafeCandidates.stream()
-                .filter(CafeArticleCandidate::exactTitleMatch)
+                .filter(candidate -> candidate.title().equals(normalizedQuery))
                 .findFirst()
-                .orElse(null);
+                .orElseGet(() -> allTargetCafeCandidates.stream()
+                        .filter(CafeArticleCandidate::exactTitleMatch)
+                        .findFirst()
+                        .orElse(null));
         List<CafeArticleCandidate> candidates = allTargetCafeCandidates.stream()
                 .limit(MAX_RETURNED_CANDIDATES)
                 .toList();
@@ -117,16 +122,30 @@ public class CafeArticleTitleSearchService {
         }
     }
 
-    private CafeArticleCandidate toCandidate(Item item, String normalizedQuery) {
+    private CafeArticleCandidate toCandidate(
+            Item item,
+            String normalizedQuery,
+            String truncatedPrefix
+    ) {
         String title = normalizeText(item.title());
+        boolean matched = title.equals(normalizedQuery)
+                || (truncatedPrefix != null && title.startsWith(truncatedPrefix));
         return new CafeArticleCandidate(
                 title,
                 item.link(),
                 normalizeText(item.description()),
                 normalizeText(item.cafename()),
                 item.cafeurl(),
-                title.equals(normalizedQuery)
+                matched
         );
+    }
+
+    static String truncatedPrefix(String normalizedQuery) {
+        if (normalizedQuery == null || !normalizedQuery.endsWith("...")) {
+            return null;
+        }
+        String prefix = normalizedQuery.substring(0, normalizedQuery.length() - 3).stripTrailing();
+        return prefix.isEmpty() ? null : prefix;
     }
 
     private boolean isTargetCafe(String cafeUrl) {
