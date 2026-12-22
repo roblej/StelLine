@@ -101,6 +101,110 @@ class CafeArticlePersistenceIntegrationTest {
     }
 
     @Test
+    void republishesRejectedEventWithVersionAndPublishedAtUpdated() {
+        var stored = draftService.saveDraftIfAbsent(candidate(1044144L), DISCOVERED_AT);
+        var request = new PublishTimelineEventRequest(
+                "재게시 팝업",
+                "관리자가 다시 확인한 공개 설명",
+                TimelineCategory.MUSIC_RELEASE,
+                Instant.parse("2026-08-01T03:00:00Z"),
+                Instant.parse("2026-08-14T14:59:00Z"),
+                false,
+                "서울",
+                null,
+                0L
+        );
+
+        var published = timelineEventService.publish(stored.timelineEventId(), request);
+        assertThat(published.status()).isEqualTo(TimelineEventStatus.PUBLISHED);
+        assertThat(published.version()).isEqualTo(1L);
+        assertThat(published.publishedAt()).isNotNull();
+
+        var rejected = timelineEventService.reject(published.id(),
+                new com.stelline.timeline.dto.RejectTimelineEventRequest(published.version()));
+        assertThat(rejected.status()).isEqualTo(TimelineEventStatus.REJECTED);
+        assertThat(rejected.version()).isEqualTo(published.version() + 1);
+        assertThat(rejected.publishedAt()).isEqualTo(published.publishedAt());
+
+        var republished = timelineEventService.publish(rejected.id(), new PublishTimelineEventRequest(
+                request.displayTitle(),
+                request.description(),
+                request.category(),
+                request.startsAt(),
+                request.endsAt(),
+                request.allDay(),
+                request.location(),
+                request.salesChannel(),
+                rejected.version()
+        ));
+        assertThat(republished.status()).isEqualTo(TimelineEventStatus.PUBLISHED);
+        assertThat(republished.version()).isEqualTo(rejected.version() + 1);
+        assertThat(republished.publishedAt()).isNotNull();
+        assertThat(republished.publishedAt()).isAfterOrEqualTo(published.publishedAt());
+        assertThat(timelineEventService.findPublished(null, null))
+                .extracting(event -> event.id())
+                .containsExactly(republished.id());
+    }
+
+    @Test
+    void rejectsRepublishingRejectedEventWithStaleVersion() {
+        var stored = draftService.saveDraftIfAbsent(candidate(1044145L), DISCOVERED_AT);
+        var published = timelineEventService.publish(stored.timelineEventId(),
+                new PublishTimelineEventRequest(
+                        "재게시 팝업",
+                        null,
+                        TimelineCategory.OFFLINE_EVENT,
+                        Instant.parse("2026-08-01T03:00:00Z"),
+                        null,
+                        false,
+                        null,
+                        null,
+                        0L
+                ));
+        var rejected = timelineEventService.reject(published.id(),
+                new com.stelline.timeline.dto.RejectTimelineEventRequest(published.version()));
+
+        assertThatThrownBy(() -> timelineEventService.publish(rejected.id(),
+                new PublishTimelineEventRequest(
+                        "재게시 팝업",
+                        null,
+                        TimelineCategory.OFFLINE_EVENT,
+                        Instant.parse("2026-08-01T03:00:00Z"),
+                        null,
+                        false,
+                        null,
+                        null,
+                        rejected.version() - 1
+                )))
+                .isInstanceOf(TimelineEventStateConflictException.class);
+    }
+
+    @Test
+    void rejectsRepublishingRejectedEventFromTestSource() {
+        var article = new CafeNoticeArticle(10, "테스트 신곡 발매", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/10");
+        analysis.prepareReview(31763278, true, article);
+        var draft = timelineEventRepository.findAll().getFirst();
+        var rejected = timelineEventService.reject(draft.getId(),
+                new com.stelline.timeline.dto.RejectTimelineEventRequest(draft.getVersion()));
+        assertThat(rejected.status()).isEqualTo(TimelineEventStatus.REJECTED);
+
+        assertThatThrownBy(() -> timelineEventService.publish(rejected.id(),
+                new PublishTimelineEventRequest(
+                        "테스트 신곡 발매",
+                        null,
+                        TimelineCategory.MUSIC_RELEASE,
+                        Instant.parse("2026-08-01T03:00:00Z"),
+                        null,
+                        false,
+                        null,
+                        null,
+                        rejected.version()
+                )))
+                .isInstanceOf(TimelineEventStateConflictException.class);
+    }
+
+    @Test
     void storesAuthorAndPublishedAtForBackfilledOrNewNotificationArticle() {
         Instant publishedAt = Instant.parse("2026-07-26T07:50:00Z");
 
