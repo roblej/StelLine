@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:stelline;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+stelline:
+  naver:
+    client-id: test-client-id
+    client-secret: test-client-secret
+    search-url: https://example.test/search
+    target-cafe-url: https://cafe.naver.com/example-cafe
+    display: 100
+  naver-board:
+    api-url: https://apis.naver.com/cafe-web/cafe-boardlist-api
+    cafe-id: 29424353
+    notice-menu-id: 130
+    page-size: 50
+    notification-lookup-pages: 3

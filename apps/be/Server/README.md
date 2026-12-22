@@ -1,0 +1,299 @@
+# StelLine Server
+
+이 문서의 실행 명령과 API는 [운영 브랜치 `production`](https://github.com/roblej/StelLine-BE/tree/production)을 기준으로 합니다.
+
+네이버 카페 공지를 수집하고 PostgreSQL에 타임라인 초안을 저장하는 Spring Boot 서버입니다. 애플리케이션명과 Gradle 프로젝트명은 `stelline-server`입니다.
+
+## 알림 처리
+
+- 분석 워커가 활성화되어 있고 알림의 카페명이 설정과 일치하면 작업을 분석 큐에 등록합니다. 워커는 게시글을 식별해 제목과 본문을 분석합니다. 설정은 [카페 알림 로컬 분석](#카페-알림-로컬-분석)을 참고하세요.
+- 그 외에는 네이버 공개 검색 결과에서 대상 카페와 정규화된 제목이 정확히 일치하는 게시글을 찾습니다. 게시글 번호로 중복을 확인하고, 공지 목록에 같은 번호가 있으면 작성자와 게시 시각 등의 정보를 보강해 초안을 저장합니다.
+
+## 준비
+
+NAVER Cloud Platform의 NAVER API HUB 애플리케이션에서 검색 API를 사용할 수
+있도록 설정하고 클라이언트 ID와 시크릿을 `Server/.env`에 입력한다.
+
+```dotenv
+NAVER_CLIENT_ID=발급받은-클라이언트-ID
+NAVER_CLIENT_SECRET=발급받은-클라이언트-시크릿
+NAVER_TARGET_CAFE_URL=https://cafe.naver.com/your-cafe-id
+DB_URL=jdbc:postgresql://localhost:5432/stelline
+DB_USERNAME=stelline
+DB_PASSWORD=변경할-비밀번호
+```
+
+서버는 시작할 때 이 파일을 자동으로 읽는다. `.env`는 Git 추적에서 제외되므로
+인증값을 저장소에 커밋하지 않는다.
+
+## PostgreSQL 실행
+
+Docker Compose로 PostgreSQL 17과 영속 볼륨을 실행한다.
+
+```shell
+cd Server
+docker compose up -d postgres
+docker compose ps
+```
+
+데이터는 `server_stelline-postgres-data` 볼륨에 저장되므로 컨테이너를 다시
+만들어도 유지된다. 서버 시작 시 Flyway가 다음 테이블을 생성한다.
+
+- `notice`: 네이버 게시글 번호를 PK로 사용하고 원문 제목·링크·검색 설명을 보관
+- `timeline_event`: 공개 제목, 분류, 시작/종료 시각, 상태와 승인 정보를 보관
+- `cafe_analysis_job`: 카페 알림 분석 작업과 처리 상태를 보관
+
+공지 하나에서 일정이 여러 개 나올 수 있으므로 두 테이블을 분리했다.
+
+### 기존 공지 일회성 백필
+
+스텔라이브 카페의 공지사항 메뉴(`cafeId=29424353`, `menuId=130`)를 페이지
+단위로 읽어 기존 글을 모두 `DRAFT`로 저장한다.
+
+```shell
+./gradlew backfillNotices
+```
+
+명령은 게시글 번호 PK를 기준으로 멱등하게 동작한다. 이미 저장된 글은 새 행을
+만들지 않고 작성자·게시 시각·요약문만 최신 목록 데이터로 보강한다. 백필은
+일회성 명령이며 서버가 주기적으로 카페를 조회하지 않는다.
+
+카페 화면이 사용하는 공개 목록 API는 정식 외부 API 계약이 아니므로 네이버
+카페 화면 구조가 변경되면 `stelline.naver-board.api-url`과 응답 DTO를 함께
+수정해야 할 수 있다.
+
+### 공지 전문 일회성 백필
+
+목록 요약만 저장된 공지에 대해 공개 게시글 상세 API에서 본문을 가져와
+`notice.source_body`에 저장할 수 있다.
+
+```shell
+./gradlew backfillNoticeBodies
+```
+
+이미 전문이 있는 공지는 건너뛰며, 일부 게시글이 조회되지 않아도 나머지
+게시글을 계속 처리한다. 전문 백필은 LLM 분석과 분리된 일회성 작업이다.
+분석 입력은 `source_body`를 우선 사용하고, 전문을 확보하지 못한 글은
+목록 API의 `source_description`을 fallback으로 사용한다. 목록 설명은 최대
+300자이거나 비어 있을 수 있으므로 모든 글의 전문을 대체하지는 않는다.
+
+## 서버 실행
+
+Java 21이 필요하다.
+
+```shell
+cd Server
+./gradlew bootRun
+```
+
+헬스 체크:
+
+```shell
+curl http://localhost:8080/actuator/health
+```
+
+제목 검색:
+
+```shell
+curl --get 'http://localhost:8080/api/v1/naver/cafe-articles/exact-match' \
+  --data-urlencode 'title=게시글 제목'
+```
+
+Android 알림 수신 및 검색 트리거:
+
+```shell
+curl 'http://localhost:8080/api/v1/notifications/naver-cafe' \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "schemaVersion": 1,
+    "sourcePackage": "com.nhn.android.navercafe",
+    "title": "테스트 카페",
+    "text": "테스트작성자님의 새글: 게시글 제목",
+    "bigText": "테스트작성자님의 새글: 게시글 제목",
+    "textLines": [],
+    "payloadHash": "6f86d081884c7d659a2feaa0c55ad015a3f85e8c0e3038a6cbaa4e0c04a2d9a7",
+    "postedAtEpochMillis": 1785052800000,
+    "receivedAtEpochMillis": 1785052801000
+  }'
+```
+
+이 절의 응답 예시는 공개 검색 경로를 기준으로 합니다. 분석 큐에 등록된 알림은 응답의 `searchResult`와 `storedArticle`이 모두 `null`이며, 워커가 이후에 초안을 저장합니다.
+
+실제 네이버 카페 알림은 `title`에 카페명, `text` 또는 `bigText`에
+`작성자님의 새글: 게시글 제목` 형식이 들어온다. 서버는 이 형식에서 게시글
+제목을 추출해 기존 제목 검색 서비스에 전달한다. 응답의
+`searchResult.exactMatch`에서 정확히 일치한 게시글을 확인할 수 있다.
+저장 결과는 `storedArticle`에 반환된다. `newlyCreated=false`면 같은 게시글
+번호가 이미 저장되어 있다는 뜻이다. 제목을 추출할 수 없는 알림은 네이버 API를
+호출하지 않고 `400`을 반환한다.
+
+일치한 글이 있으면 `exactMatch`에 링크가 포함된다.
+
+```json
+{
+  "payloadHash": "6f86d081884c7d659a2feaa0c55ad015a3f85e8c0e3038a6cbaa4e0c04a2d9a7",
+  "searchResult": {
+    "queryTitle": "게시글 제목",
+    "normalizedQueryTitle": "게시글 제목",
+    "targetCafeUrl": "https://cafe.naver.com/your-cafe-id",
+    "exactMatch": {
+      "title": "게시글 제목",
+      "link": "https://cafe.naver.com/your-cafe-id/123456",
+      "description": "검색 결과 설명",
+      "cafeName": "테스트 카페",
+      "cafeUrl": "https://cafe.naver.com/your-cafe-id",
+      "exactTitleMatch": true
+    },
+    "candidates": [],
+    "searchedAt": "2026-07-26T08:00:00Z"
+  },
+  "storedArticle": {
+    "articleId": 123456,
+    "timelineEventId": 1,
+    "status": "DRAFT",
+    "newlyCreated": true
+  }
+}
+```
+
+검색은 성공했지만 정확히 일치하는 글이 없으면 `exactMatch`는 `null`이다.
+인증값이 없으면 `503`, 네이버 API 호출이 실패하면 `502`, 제목이 비어 있거나
+200자를 초과하면 `400`을 반환한다.
+
+## 초안 확인과 승인
+
+관리자 타임라인 목록(초안·게시됨·반려 포함):
+
+```shell
+curl 'http://localhost:8080/api/v1/admin/timeline-events'
+```
+
+일정 수정은 기존 상태를 유지한다. 요청에는 조회 응답의 `version`을
+그대로 보낸다. API의 `startsAt`과 `endsAt`은 시간대 오프셋이 포함된 ISO
+시각을 받으며, 종료일이 없으면 `endsAt`에 `null`을 보낸다. 관리자 화면에서
+연월일만 입력하면 브라우저 시간대의 자정으로 변환해 전송한다.
+
+```shell
+curl 'http://localhost:8080/api/v1/admin/timeline-events/1' \
+  --request PUT \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "displayTitle": "수정된 타임라인",
+    "description": "관리자가 수정한 설명",
+    "category": "ANNOUNCEMENT",
+    "startsAt": "2026-08-01T12:00:00+09:00",
+    "endsAt": null,
+    "allDay": false,
+    "location": null,
+    "salesChannel": null,
+    "version": 0
+  }'
+```
+
+승인 요청에서는 관리자가 검수한 기간과 분류를 보낸다. 종료일이 없으면 `endsAt`을 생략할 수 있다.
+
+```shell
+curl 'http://localhost:8080/api/v1/admin/timeline-events/1/publish' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "displayTitle": "여름 팝업 스토어",
+    "description": "관리자가 원문과 대조한 설명",
+    "category": "OFFLINE_EVENT",
+    "startsAt": "2026-08-01T12:00:00+09:00",
+    "endsAt": "2026-08-14T23:59:00+09:00",
+    "allDay": false,
+    "location": "서울",
+    "salesChannel": null,
+    "version": 0
+  }'
+```
+
+승인하면 상태가 `DRAFT`에서 `PUBLISHED`로 바뀐다. `version`은 다른 관리자
+변경을 덮어쓰지 않기 위한 값이며, 초안 조회 응답의 값을 그대로 보내야 한다.
+
+초안을 반려하거나 이미 게시된 일정을 내리려면 다음 요청을 보낸다. 상태가
+`REJECTED`로 바뀌고 공개 목록에서 제외된다.
+
+```shell
+curl 'http://localhost:8080/api/v1/admin/timeline-events/1/reject' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --data '{"version":1}'
+```
+
+수동 검수는 원문에 기록된다. 같은 원문을 분석하는 작업이 늦게 끝나더라도
+검수한 일정과 별도로 초안을 다시 만들지 않는다.
+
+공개 API는 `PUBLISHED` 일정만 반환한다.
+
+```shell
+curl --get 'http://localhost:8080/api/v1/timeline-events' \
+  --data-urlencode 'from=2026-08-01T00:00:00+09:00' \
+  --data-urlencode 'to=2026-08-31T23:59:59+09:00'
+```
+
+관리자 API 인증은 아직 추가하지 않았으므로 외부에 서버를 공개하기 전에
+Spring Security 구성이 필요하다.
+
+## 검증
+
+```shell
+./gradlew test
+./gradlew build
+```
+
+테스트는 실제 네이버 인증값 없이 모의 응답으로 다음을 검증한다.
+
+- 대상 카페 결과만 선택
+- HTML 및 공백을 정규화한 정확한 제목 비교
+- 다른 카페의 같은 제목 제외
+- 유사 제목을 정확한 일치로 오인하지 않음
+- 검색 결과 없음, 인증값 없음, 잘못된 요청 처리
+- 동일 게시글의 중복 초안 방지
+- 초안은 공개 API에서 제외되고 승인 후에만 기간 조회에 포함
+
+## 한계
+
+- 네이버 검색 색인에 아직 반영되지 않았거나 공개 검색에서 제외된 글은 찾지
+  못할 수 있다.
+- 현재 제목 추출 규칙은 실기기에서 확인한
+  `작성자님의 새글: 게시글 제목` 형식을 기준으로 한다. 네이버 앱의 알림 문구가
+  바뀌면 추출 규칙을 함께 조정해야 한다.
+- `exactMatch: null`은 해당 게시글이 존재하지 않는다는 증거가 아니다.
+- 작성자 검증은 Android 알림 수집 단계에서 해야 한다.
+- 알림 수신 API의 기기 인증과 요청 서명은 아직 구현하지 않았다.
+- 검색 API 호출량 제한과 운영 정책을 따라야 한다.
+- 검색 누락 시 네이버 카페 앱의 공유 버튼을 자동 조작하는 대체 경로는 아직
+  구현하지 않았다.
+
+## 카페 알림 로컬 분석
+
+설정한 운영 카페와 테스트 카페의 Android 알림은 분석 큐로 들어간다. 워커는 게시판에서 제목,
+작성자, 게시 시각이 일치하는 글이 하나일 때 그 글의 본문을 가져온다.
+Ollama가 추출한 기간과 분류, 원문의 날짜 근거를 확인해 타임라인 초안으로 저장한다.
+날짜가 확인된 하루짜리 일정도 저장한다. 본문을 읽지 못하거나 유효한 일정이
+없으면 제목만 있는 승인 대기 초안을 남긴다. 본문을 읽지 못한 작업은 재시도한다. 테스트 카페 일정은 관리자 화면에서 볼 수
+있으며 공개 타임라인에 게시할 수 없다.
+
+m8 백엔드에 다음 환경 변수를 설정한다. 운영 카페 번호와 공지 메뉴는
+`stelline.naver-board`에서 가져온다.
+
+```dotenv
+CAFE_ANALYSIS_WORKER_ENABLED=true
+CAFE_ANALYSIS_CAFE_NAME=테스트_카페_표시명
+CAFE_ANALYSIS_CAFE_ID=테스트_카페_ID
+CAFE_ANALYSIS_PRODUCTION_CAFE_NAME=운영_카페_표시명
+CAFE_ANALYSIS_LLM_URL=http://ollama:11434/api/chat
+CAFE_ANALYSIS_MODEL=설치한_모델
+```
+
+### 로그인 권한이 필요한 본문
+
+공개 상세 조회가 401 또는 403이면, `CAFE_ARTICLE_BROWSER_URL`과
+`CAFE_ARTICLE_BROWSER_TOKEN`이 설정된 서버는 로그인한 Chromium 프로필을
+통해 동일한 카페 ID와 글 번호로 다시 조회한다. m8의
+`ops/naver_browser_reader.py`는 지정한 Docker 브리지에만 바인딩하고 고정
+카페 ID 목록과 토큰을 확인한다. 브라우저의 디버깅 포트는 m8의 루프백에 두고,
+로그인 화면이 필요할 때 SSH 터널로 접근한다. 로그인 세션은 해당 Chromium
+프로필에 보관된다.

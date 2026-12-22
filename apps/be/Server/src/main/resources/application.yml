@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: stelline-server
+  config:
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/stelline}
+    username: ${DB_USERNAME:stelline}
+    password: ${DB_PASSWORD:stelline}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+stelline:
+  naver:
+    client-id: ${NAVER_CLIENT_ID:}
+    client-secret: ${NAVER_CLIENT_SECRET:}
+    search-url: https://naverapihub.apigw.ntruss.com/search/v1/cafearticle
+    target-cafe-url: ${NAVER_TARGET_CAFE_URL:}
+    display: 100
+  naver-board:
+    api-url: https://apis.naver.com/cafe-web/cafe-boardlist-api
+    cafe-id: 29424353
+    notice-menu-id: 130
+    page-size: 50
+    notification-lookup-pages: 3
+  analysis:
+    worker-enabled: ${CAFE_ANALYSIS_WORKER_ENABLED:false}
+    cafe-name: ${CAFE_ANALYSIS_CAFE_NAME:}
+    production-cafe-name: ${CAFE_ANALYSIS_PRODUCTION_CAFE_NAME:스텔라이브}
+    cafe-id: ${CAFE_ANALYSIS_CAFE_ID:0}
+    llm-url: ${CAFE_ANALYSIS_LLM_URL:}
+    model: ${CAFE_ANALYSIS_MODEL:}
+    browser-url: ${CAFE_ARTICLE_BROWSER_URL:}
+    browser-token: ${CAFE_ARTICLE_BROWSER_TOKEN:}

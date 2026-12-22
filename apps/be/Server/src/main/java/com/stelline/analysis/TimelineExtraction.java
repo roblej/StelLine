@@ -1,0 +1,183 @@
+package com.stelline.analysis;
+
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import com.stelline.timeline.domain.TimelineCategory;
+
+import tools.jackson.databind.JsonNode;
+
+final class TimelineExtraction {
+
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final Pattern CLOCK = Pattern.compile(
+            "(?<!\\d)(?:(오전|오후|AM|PM)\\s*)?([01]?\\d|2[0-3])\\s*"
+            + "(?::\\s*([0-5]\\d)(?!\\d)(?:\\s*(AM|PM)(?![A-Z]))?"
+            + "|시(?!간)(?:\\s*([0-5]?\\d)\\s*분)?|(AM|PM)(?![A-Z]))",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern FULL_DATE = Pattern.compile(
+            "(?<!\\d)(\\d{4})\\s*(?:년|[./-])\\s*(\\d{1,2})"
+            + "\\s*(?:월|[./-])\\s*(\\d{1,2})(?!\\d)");
+    private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
+
+    private TimelineExtraction() {
+    }
+
+    static List<Candidate> validate(JsonNode output, String article) {
+        if (output == null || !output.path("events").isArray()) {
+            throw new IllegalStateException("LLM result does not contain an events array");
+        }
+        List<Candidate> candidates = new ArrayList<>();
+        for (JsonNode event : output.path("events")) {
+            candidate(event, article).ifPresent(candidates::add);
+        }
+        return candidates.stream().distinct().toList();
+    }
+
+    private static Optional<Candidate> candidate(JsonNode event, String source) {
+        try {
+            String title = event.path("displayTitle").asText("").strip();
+            String quote = event.path("evidence").asText("").strip();
+            if (title.isEmpty() || title.length() > 200 || quote.isEmpty() || !normalize(source).contains(normalize(quote))
+                    || !event.path("allDay").isBoolean()) {
+                return Optional.empty();
+            }
+            var category = TimelineCategory.valueOf(event.path("category").asText(""));
+            String datedEvidence = normalize(quote);
+            var clocks = clocksIn(datedEvidence);
+            boolean allDay = clocks.isEmpty();
+            String startText = event.path("startsAt").asText("").strip();
+            String endText = event.path("endsAt").asText("").strip();
+            List<LocalTime> periodClocks = !endText.isEmpty() && clocks.size() == 2
+                    ? List.copyOf(clocks) : List.of();
+            Set<LocalTime> startClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getFirst());
+            Set<LocalTime> endClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getLast());
+            Instant start = startText.isEmpty()
+                    ? recoverSingleDate(datedEvidence, endText, clocks)
+                    : asInstant(startText, startClocks, endText.isEmpty());
+            Instant end = endText.isEmpty() ? null : asInstant(endText, endClocks, false);
+            if (!supportsDate(start, datedEvidence)
+                    || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, datedEvidence)))) {
+                return Optional.empty();
+            }
+            return Optional.of(new Candidate(title, category, start, end, allDay, quote));
+        } catch (IllegalArgumentException | DateTimeException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private static String normalize(String text) {
+        return WHITESPACE.matcher(text).replaceAll(" ");
+    }
+
+    private static Instant recoverSingleDate(String quote, String endText, Set<LocalTime> clocks) {
+        var dates = new LinkedHashSet<LocalDate>();
+        var matches = FULL_DATE.matcher(quote);
+        while (matches.find()) {
+            dates.add(LocalDate.of(Integer.parseInt(matches.group(1)),
+                    Integer.parseInt(matches.group(2)), Integer.parseInt(matches.group(3))));
+        }
+        if (dates.size() != 1 || !endText.isEmpty()) {
+            throw new IllegalArgumentException("No unambiguous date in the evidence");
+        }
+        return asInstant(dates.iterator().next().toString(), clocks, true);
+    }
+
+    private static Instant asInstant(String value, Set<LocalTime> clocks, boolean recoverClock) {
+        String iso = value.replace(' ', 'T');
+        LocalDateTime stated;
+        LocalDateTime inSeoul;
+        if (iso.length() == 10) {
+            stated = LocalDate.parse(iso).atStartOfDay();
+            inSeoul = stated;
+        } else {
+            try {
+                var offset = OffsetDateTime.parse(iso);
+                stated = offset.toLocalDateTime();
+                inSeoul = offset.atZoneSameInstant(SEOUL).toLocalDateTime();
+            } catch (DateTimeParseException ex) {
+                stated = LocalDateTime.parse(iso);
+                inSeoul = stated;
+            }
+        }
+        if (clocks.isEmpty()) {
+            return stated.toLocalDate().atStartOfDay(SEOUL).toInstant();
+        }
+        if (clocks.contains(inSeoul.toLocalTime())) {
+            return inSeoul.atZone(SEOUL).toInstant();
+        }
+        if (clocks.contains(stated.toLocalTime())) {
+            return stated.atZone(SEOUL).toInstant();
+        }
+        if (recoverClock && clocks.size() == 1) {
+            return stated.toLocalDate().atTime(clocks.iterator().next()).atZone(SEOUL).toInstant();
+        }
+        throw new IllegalArgumentException("No unambiguous time in the evidence");
+    }
+
+    private static Set<LocalTime> clocksIn(String quote) {
+        Set<LocalTime> clocks = new LinkedHashSet<>();
+        var matches = CLOCK.matcher(quote);
+        while (matches.find()) {
+            int hour = Integer.parseInt(matches.group(2));
+            String suffix = matches.group(4) != null ? matches.group(4) : matches.group(6);
+            String meridiem = matches.group(1) != null ? matches.group(1) : suffix;
+            if (meridiem != null) {
+                if (hour < 1 || hour > 12) {
+                    continue;
+                }
+                boolean afternoon = "오후".equals(meridiem) || "PM".equalsIgnoreCase(meridiem);
+                hour = hour % 12 + (afternoon ? 12 : 0);
+            }
+            String minutes = matches.group(3) != null ? matches.group(3) : matches.group(5);
+            clocks.add(LocalTime.of(hour, minutes == null ? 0 : Integer.parseInt(minutes)));
+        }
+        return clocks;
+    }
+
+    private static boolean supportsEndDate(Instant start, Instant end, String quote) {
+        if (supportsDate(end, quote)) {
+            return true;
+        }
+        LocalDate first = start.atZone(SEOUL).toLocalDate();
+        LocalDate last = end.atZone(SEOUL).toLocalDate();
+        if (first.getYear() != last.getYear() || first.getMonth() != last.getMonth()) {
+            return false;
+        }
+        String compressedRange = "(?<!\\d)0?" + first.getMonthValue() + "\\s*월\\s*0?"
+                + first.getDayOfMonth() + "\\s*(?:일\\s*)?(?:부터|[~–-])\\s*0?"
+                + last.getDayOfMonth() + "\\s*일";
+        return Pattern.compile(compressedRange).matcher(quote).find();
+    }
+
+    private static boolean supportsDate(Instant instant, String quote) {
+        var date = instant.atZone(SEOUL).toLocalDate();
+        String month = "0?" + date.getMonthValue();
+        String day = "0?" + date.getDayOfMonth();
+        String pattern = "(?<!\\d)(?:(\\d{4})\\s*(?:년|[./-])\\s*)?"
+                + month + "\\s*(?:월|[./-])\\s*" + day + "(?!\\d)";
+        var matches = Pattern.compile(pattern).matcher(quote);
+        while (matches.find()) {
+            if (matches.group(1) == null || Integer.parseInt(matches.group(1)) == date.getYear()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    record Candidate(String title, TimelineCategory category, Instant start, Instant end,
+                     boolean allDay, String evidence) {
+    }
+}
