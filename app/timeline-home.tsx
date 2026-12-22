@@ -10,7 +10,7 @@ const MINIMUM_DAYS = 90;
 const DAY = 86_400_000;
 
 const categoryClass: Record<Category, string> = {
-  GOODS_SALE: 'goods', OFFLINE_EVENT: 'offline', TICKET: 'ticket', APPLICATION: 'application',
+  GOODS_SALE: 'goods', OFFLINE_EVENT: 'offline', MUSIC_RELEASE: 'music', TICKET: 'ticket', APPLICATION: 'application',
   ONLINE_EVENT: 'online', BROADCAST: 'broadcast', COLLABORATION: 'collaboration', ANNOUNCEMENT: 'announcement', OTHER: 'other'
 };
 
