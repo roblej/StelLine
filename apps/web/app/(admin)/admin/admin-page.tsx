@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { getAdminEvents, publishEvent, rejectEvent, updateEvent } from './api';
-import { dateInput, formatDate, toIso } from './format';
-import type { Category, TimelineEvent } from './types';
-import { categoryLabels } from './types';
+import { dateInput, formatDate, toIso } from '../../shared/format';
+import type { Category, TimelineEvent } from '../../shared/types';
+import { categoryLabels } from '../../shared/types';
 
 const categories = Object.keys(categoryLabels) as Category[];
 type Filter = 'ALL' | 'DRAFT' | 'PUBLISHED' | 'REJECTED';

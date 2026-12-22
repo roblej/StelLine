@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getPublished } from './api';
-import { formatDate } from './format';
-import type { Category, TimelineEvent } from './types';
-import { categoryLabels } from './types';
+import { formatDate } from '../shared/format';
+import type { Category, TimelineEvent } from '../shared/types';
+import { categoryLabels } from '../shared/types';
 
 const MINIMUM_DAYS = 90;
 const DAY = 86_400_000;
@@ -154,7 +154,7 @@ export default function TimelineHome() {
   };
 
   return <main className="gantt-page">
-    <header className="gantt-topbar"><a className="wordmark" href="/">STEL<span>·</span>LINE</a><div className="gantt-nav"><a className="active" href="#timeline">Timeline</a><a href="/admin">Admin</a></div></header>
+    <header className="gantt-topbar"><a className="wordmark" href="/">STEL<span>·</span>LINE</a><div className="gantt-nav"><a className="active" href="#timeline">Timeline</a></div></header>
     <section className="gantt-hero"><div><p className="eyebrow">STELLIVE FAN TIMELINE <i /></p><h1>Timeline</h1><p>공식 공지를 바탕으로 정리한 스텔라이브의 기간성 일정입니다.</p></div><p className="drag-hint">↔ 날짜 축을 좌우로 드래그해 탐색하세요</p></section>
     <section className="gantt-section" id="timeline">
       {loading && <div className="empty-state gantt-empty">별빛을 날짜 축에 배치하는 중이에요…</div>}

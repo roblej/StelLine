@@ -1,0 +1,11 @@
+[Unit]
+Description=StelLine signed-in Naver article reader
+
+[Service]
+EnvironmentFile=%h/StelLine/.env
+ExecStart=/usr/bin/python3 %h/StelLine/apps/backend/ops/naver_browser_reader.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,73 @@
+name: stelline-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: stelline
+      POSTGRES_USER: stelline
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Seoul
+    volumes:
+      - stelline-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stelline -d stelline"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:5432:5432"
+
+  backend:
+    build: ../apps/backend
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/stelline
+      DB_USERNAME: stelline
+      DB_PASSWORD: ${DB_PASSWORD}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET}
+      NAVER_TARGET_CAFE_URL: ${NAVER_TARGET_CAFE_URL}
+      CAFE_ANALYSIS_WORKER_ENABLED: ${CAFE_ANALYSIS_WORKER_ENABLED:-false}
+      CAFE_ANALYSIS_CAFE_NAME: ${CAFE_ANALYSIS_CAFE_NAME:-}
+      CAFE_ANALYSIS_CAFE_ID: ${CAFE_ANALYSIS_CAFE_ID:-0}
+      CAFE_ANALYSIS_PRODUCTION_CAFE_NAME: ${CAFE_ANALYSIS_PRODUCTION_CAFE_NAME:-스텔라이브}
+      CAFE_ANALYSIS_LLM_URL: ${CAFE_ANALYSIS_LLM_URL:-http://ollama:11434/api/chat}
+      CAFE_ANALYSIS_MODEL: ${CAFE_ANALYSIS_MODEL:-}
+      CAFE_ARTICLE_BROWSER_URL: ${CAFE_ARTICLE_BROWSER_URL:-}
+      CAFE_ARTICLE_BROWSER_TOKEN: ${CAFE_ARTICLE_BROWSER_TOKEN:-}
+      TZ: Asia/Seoul
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:8080:8080"
+
+  # 분석 워커를 켤 때만 시작된다: docker compose -f infra/compose.dev.yml --profile analysis up -d
+  # 최초 1회 모델 필요: docker compose -f infra/compose.dev.yml exec ollama ollama pull <모델명>
+  ollama:
+    image: ollama/ollama
+    profiles: ["analysis"]
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+
+  frontend:
+    build: ../apps/web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${TAILSCALE_IP:-127.0.0.1}:3100:3000"
+
+volumes:
+  stelline-postgres-data:
+  ollama-data:

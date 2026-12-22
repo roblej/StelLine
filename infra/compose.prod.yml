@@ -1,0 +1,62 @@
+name: stelline
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: stelline
+      POSTGRES_USER: stelline
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: Asia/Seoul
+    volumes:
+      - stelline-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stelline -d stelline"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    image: ghcr.io/roblej/stelline-be:production
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/stelline
+      DB_USERNAME: stelline
+      DB_PASSWORD: ${DB_PASSWORD}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET}
+      NAVER_TARGET_CAFE_URL: ${NAVER_TARGET_CAFE_URL}
+      CAFE_ANALYSIS_WORKER_ENABLED: ${CAFE_ANALYSIS_WORKER_ENABLED:-false}
+      CAFE_ANALYSIS_CAFE_NAME: ${CAFE_ANALYSIS_CAFE_NAME:-}
+      CAFE_ANALYSIS_CAFE_ID: ${CAFE_ANALYSIS_CAFE_ID:-0}
+      CAFE_ANALYSIS_PRODUCTION_CAFE_NAME: ${CAFE_ANALYSIS_PRODUCTION_CAFE_NAME:-스텔라이브}
+      CAFE_ANALYSIS_LLM_URL: ${CAFE_ANALYSIS_LLM_URL:-http://ollama:11434/api/chat}
+      CAFE_ANALYSIS_MODEL: ${CAFE_ANALYSIS_MODEL:-}
+      CAFE_ARTICLE_BROWSER_URL: ${CAFE_ARTICLE_BROWSER_URL:-}
+      CAFE_ARTICLE_BROWSER_TOKEN: ${CAFE_ARTICLE_BROWSER_TOKEN:-}
+      TZ: Asia/Seoul
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${TAILSCALE_IP:?TAILSCALE_IP must be set}:8080:8080"
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - stelline-ollama:/root/.ollama
+
+  frontend:
+    build: ../apps/web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${TAILSCALE_IP:?TAILSCALE_IP must be set}:3100:3000"
+
+volumes:
+  stelline-postgres-data:
+  stelline-ollama:
+    external: true

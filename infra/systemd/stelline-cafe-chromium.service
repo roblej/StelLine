@@ -1,0 +1,10 @@
+[Unit]
+Description=StelLine dedicated Naver browser
+
+[Service]
+ExecStart=/snap/bin/chromium --headless --no-first-run --no-default-browser-check --disable-sync --remote-debugging-address=127.0.0.1 --remote-debugging-port=19222 --user-data-dir=%h/snap/chromium/common/stelline-cafe-profile about:blank
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
