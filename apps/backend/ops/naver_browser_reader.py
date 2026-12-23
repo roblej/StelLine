@@ -20,6 +20,7 @@ NAVER = "https://apis.naver.com"
 TOKEN = os.environ["CAFE_ARTICLE_BROWSER_TOKEN"]
 ALLOWED_CAFES = {int(value) for value in os.environ["CAFE_ARTICLE_BROWSER_CAFE_IDS"].split(",")}
 ARTICLE_PATH = re.compile(r"/articles/([1-9][0-9]{0,11})/([1-9][0-9]{0,11})")
+SESSION_EXPIRED_ERROR_CODES = {"0004"}
 
 
 class NaverSessionExpiredError(Exception):
@@ -75,6 +76,11 @@ def read_article(cafe_id, article_id):
                             time.sleep(0.2)
                             continue
                         result = data.get("result") or {}
+                        error_code = str(result.get("errorCode") or "").strip()
+                        if error_code in SESSION_EXPIRED_ERROR_CODES:
+                            raise NaverSessionExpiredError(
+                                f"Naver login session expired (errorCode={error_code})"
+                            )
                         article = result.get("article")
                         if article and article.get("contentHtml"):
                             return {"result": {"article": {
