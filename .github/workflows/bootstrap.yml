@@ -1,0 +1,170 @@
+name: Bootstrap Server
+
+on:
+  workflow_dispatch:
+    inputs:
+      install_waydroid:
+        description: Install Waydroid and AlertApp debug APK on the server
+        type: boolean
+        default: false
+      ollama_model:
+        description: Optional Ollama model to pull after startup
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: stelline-bootstrap
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java for AlertApp build
+        if: ${{ inputs.install_waydroid }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: apps/alert-app/**/*.gradle*
+
+      - name: Build AlertApp debug APK
+        if: ${{ inputs.install_waydroid }}
+        working-directory: apps/alert-app
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Upload files and run system bootstrap over Tailscale SSH
+        env:
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_TAILSCALE_IP: ${{ secrets.SERVER_TAILSCALE_IP }}
+          INSTALL_WAYDROID: ${{ inputs.install_waydroid }}
+          OLLAMA_MODEL: ${{ inputs.ollama_model }}
+        run: |
+          set -euo pipefail
+          : "${SERVER_USER:?SERVER_USER is required}"
+          : "${SERVER_TAILSCALE_IP:?SERVER_TAILSCALE_IP is required}"
+          [[ "$SERVER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid SERVER_USER" >&2; exit 1; }
+          [[ "$SERVER_TAILSCALE_IP" =~ ^[0-9a-fA-F:.]+$ ]] || { echo "Invalid SERVER_TAILSCALE_IP" >&2; exit 1; }
+          case "$INSTALL_WAYDROID" in
+            true|false) ;;
+            *) echo "Invalid install_waydroid input: $INSTALL_WAYDROID" >&2; exit 1 ;;
+          esac
+
+          SSH_OPTS=(
+            -o StrictHostKeyChecking=accept-new
+            -o BatchMode=yes
+            -o ConnectTimeout=20
+            -o ServerAliveInterval=15
+          )
+          REMOTE="${SERVER_USER}@${SERVER_TAILSCALE_IP}"
+
+          FILES=(
+            infra
+            apps/backend/ops/naver_browser_reader.py
+          )
+          if [[ "$INSTALL_WAYDROID" == "true" ]]; then
+            APK_PATH="apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
+            test -f "$APK_PATH" || { echo "Missing built APK: $APK_PATH" >&2; exit 1; }
+            FILES+=("$APK_PATH")
+          fi
+
+          tar -czf - "${FILES[@]}" | ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "flock -w 300 /tmp/stelline-deploy.lock bash -c 'mkdir -p \"\$HOME/StelLine\" && tar -xzf - -C \"\$HOME/StelLine\"'"
+
+          MODEL_B64="$(printf '%s' "$OLLAMA_MODEL" | base64 | tr -d '\r\n')"
+          ssh "${SSH_OPTS[@]}" "$REMOTE" \
+            "flock -w 300 /tmp/stelline-deploy.lock env INSTALL_WAYDROID='${INSTALL_WAYDROID}' MODEL_B64='${MODEL_B64}' bash -s" <<'REMOTE_SYSTEM'
+          set -euo pipefail
+          OLLAMA_MODEL="$(printf '%s' "$MODEL_B64" | base64 -d)"
+          APK="$HOME/StelLine/apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
+          INSTALL_WAYDROID="$INSTALL_WAYDROID" OLLAMA_MODEL="$OLLAMA_MODEL" ALERT_APP_APK="$APK" \
+            bash "$HOME/StelLine/infra/scripts/bootstrap.sh" --phase=system
+          REMOTE_SYSTEM
+
+      - name: Check .env readiness and start Compose stack over Tailscale SSH
+        env:
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_TAILSCALE_IP: ${{ secrets.SERVER_TAILSCALE_IP }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          OLLAMA_MODEL: ${{ inputs.ollama_model }}
+        run: |
+          set -euo pipefail
+          : "${SERVER_USER:?SERVER_USER is required}"
+          : "${SERVER_TAILSCALE_IP:?SERVER_TAILSCALE_IP is required}"
+          : "${GHCR_TOKEN:?GHCR_TOKEN is required}"
+          [[ "$SERVER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid SERVER_USER" >&2; exit 1; }
+          [[ "$SERVER_TAILSCALE_IP" =~ ^[0-9a-fA-F:.]+$ ]] || { echo "Invalid SERVER_TAILSCALE_IP" >&2; exit 1; }
+          [[ "$GHCR_ACTOR" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid GHCR_ACTOR" >&2; exit 1; }
+
+          SSH_OPTS=(
+            -o StrictHostKeyChecking=accept-new
+            -o BatchMode=yes
+            -o ConnectTimeout=20
+            -o ServerAliveInterval=15
+          )
+          REMOTE="${SERVER_USER}@${SERVER_TAILSCALE_IP}"
+
+          remote_ready=0
+          if ssh "${SSH_OPTS[@]}" "$REMOTE" 'bash -s' <<'ENVCHECK'
+          set -euo pipefail
+          f="$HOME/StelLine/.env"
+          [[ -f "$f" ]] || exit 1
+          val() {
+            local key="$1" line value=""
+            while IFS= read -r line || [[ -n "$line" ]]; do
+              line="${line%$'\r'}"
+              if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*= ]]; then
+                value="${line#*=}"
+              fi
+            done < "$f"
+            value="${value#"${value%%[![:space:]]*}"}"
+            value="${value%"${value##*[![:space:]]}"}"
+            if [[ ${#value} -ge 2 ]]; then
+              case "$value" in
+                \"*\") value="${value:1:${#value}-2}" ;;
+                \'*\') value="${value:1:${#value}-2}" ;;
+              esac
+            fi
+            printf '%s' "$value"
+          }
+          [[ -n "$(val DB_PASSWORD)" && -n "$(val TAILSCALE_IP)" ]]
+          ENVCHECK
+          then
+            remote_ready=1
+          fi
+
+          if [[ "$remote_ready" != 1 ]]; then
+            echo "Skipping stack start: ~/StelLine/.env must define non-empty DB_PASSWORD and TAILSCALE_IP." >&2
+            echo "Fill in ~/StelLine/.env on the server, then re-run Bootstrap Server." >&2
+            exit 0
+          fi
+
+          {
+            printf 'GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
+            printf 'GHCR_ACTOR=%q\n' "$GHCR_ACTOR"
+            printf 'OLLAMA_MODEL=%q\n' "$OLLAMA_MODEL"
+            cat <<'REMOTE_STACK'
+          set -euo pipefail
+          cleanup() {
+            docker logout ghcr.io >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          cd "$HOME/StelLine"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+          OLLAMA_MODEL="$OLLAMA_MODEL" bash "$HOME/StelLine/infra/scripts/bootstrap.sh" --phase=stack
+          REMOTE_STACK
+          } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'

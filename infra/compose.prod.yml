@@ -18,7 +18,7 @@ services:
       retries: 20
 
   backend:
-    image: ghcr.io/roblej/stelline-be:production
+    image: ghcr.io/roblej/stelline-be:${BE_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/stelline
@@ -40,6 +40,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
     ports:
       - "${TAILSCALE_IP:?TAILSCALE_IP must be set}:8080:8080"
 
@@ -50,10 +56,11 @@ services:
       - stelline-ollama:/root/.ollama
 
   frontend:
-    build: ../apps/web
+    image: ghcr.io/roblej/stelline-fe:${FE_IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "${TAILSCALE_IP:?TAILSCALE_IP must be set}:3100:3000"
 

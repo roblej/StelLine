@@ -1,14 +1,19 @@
-name: Backend CI and image
+name: Backend CI/CD
+
 on:
   push:
+    branches: [main]
     paths:
       - 'apps/backend/**'
       - '.github/workflows/backend.yml'
+      - 'infra/compose.prod.yml'
   pull_request:
-    branches: [main, production]
+    branches: [main]
     paths:
       - 'apps/backend/**'
       - '.github/workflows/backend.yml'
+      - 'infra/compose.prod.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,15 +31,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - run: ./gradlew --no-daemon test
+      - name: Run backend tests
+        run: ./gradlew --no-daemon test
 
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+  publish_and_deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: test
     runs-on: ubuntu-latest
     concurrency:
-      group: stelline-production-image
-      cancel-in-progress: true
+      group: stelline-backend-release
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -42,12 +48,91 @@ jobs:
       IMAGE: ghcr.io/roblej/stelline-be
     steps:
       - uses: actions/checkout@v4
-      - name: Build and publish backend
+
+      - name: Build and publish backend image
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE:$GITHUB_SHA" apps/backend
+          docker build \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$GITHUB_SHA" \
+            -t "$IMAGE:latest" \
+            apps/backend
           docker push "$IMAGE:$GITHUB_SHA"
-          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:production"
-          docker push "$IMAGE:production"
+          docker push "$IMAGE:latest"
+          docker logout ghcr.io >/dev/null 2>&1 || true
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Deploy backend over Tailscale SSH
+        env:
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_TAILSCALE_IP: ${{ secrets.SERVER_TAILSCALE_IP }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          : "${SERVER_USER:?SERVER_USER is required}"
+          : "${SERVER_TAILSCALE_IP:?SERVER_TAILSCALE_IP is required}"
+          : "${GHCR_TOKEN:?GHCR_TOKEN is required}"
+          [[ "$SERVER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid SERVER_USER" >&2; exit 1; }
+          [[ "$SERVER_TAILSCALE_IP" =~ ^[0-9a-fA-F:.]+$ ]] || { echo "Invalid SERVER_TAILSCALE_IP" >&2; exit 1; }
+          [[ "$GHCR_ACTOR" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid GHCR_ACTOR" >&2; exit 1; }
+          [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid IMAGE_TAG" >&2; exit 1; }
+
+          SSH_OPTS=(
+            -o StrictHostKeyChecking=accept-new
+            -o BatchMode=yes
+            -o ConnectTimeout=20
+            -o ServerAliveInterval=15
+          )
+          REMOTE="${SERVER_USER}@${SERVER_TAILSCALE_IP}"
+
+          {
+            printf 'GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
+            printf 'GHCR_ACTOR=%q\n' "$GHCR_ACTOR"
+            printf 'BE_IMAGE_TAG=%q\n' "$IMAGE_TAG"
+            cat <<'REMOTE_DEPLOY'
+          set -euo pipefail
+          cleanup() {
+            docker logout ghcr.io >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          cd "$HOME/StelLine"
+          test -f .env || { echo "Missing ~/StelLine/.env on server" >&2; exit 1; }
+          mkdir -p "$HOME/StelLine/infra"
+          cat > "$HOME/StelLine/infra/compose.prod.yml" <<'COMPOSE_EOF'
+          REMOTE_DEPLOY
+            cat infra/compose.prod.yml
+            cat <<'REMOTE_DEPLOY'
+          COMPOSE_EOF
+          test -f infra/compose.prod.yml || { echo "Missing ~/StelLine/infra/compose.prod.yml" >&2; exit 1; }
+          touch "$HOME/StelLine/.deploy.env"
+          chmod 600 "$HOME/StelLine/.deploy.env"
+          tmp="$(mktemp "$HOME/StelLine/.deploy.env.XXXXXX")"
+          chmod 600 "$tmp"
+          KEY=BE_IMAGE_TAG awk 'index($0, ENVIRON["KEY"] "=") != 1' "$HOME/StelLine/.deploy.env" > "$tmp"
+          printf 'BE_IMAGE_TAG=%s\n' "$BE_IMAGE_TAG" >> "$tmp"
+          mv "$tmp" "$HOME/StelLine/.deploy.env"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+          docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull backend
+          docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps backend
+          REMOTE_DEPLOY
+          } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'
+
+      - name: Verify backend health
+        env:
+          SERVER_TAILSCALE_IP: ${{ secrets.SERVER_TAILSCALE_IP }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER_TAILSCALE_IP" =~ ^[0-9a-fA-F:.]+$ ]] || { echo "Invalid SERVER_TAILSCALE_IP" >&2; exit 1; }
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors \
+            "http://${SERVER_TAILSCALE_IP}:8080/actuator/health"

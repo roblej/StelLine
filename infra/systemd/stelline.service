@@ -8,8 +8,8 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/home/<USER>/StelLine
 ExecStartPre=/usr/bin/tailscale ip --assert=<TAILSCALE_IP>
-ExecStart=/usr/bin/docker compose --env-file .env -f infra/compose.prod.yml up -d
-ExecStop=/usr/bin/docker compose --env-file .env -f infra/compose.prod.yml stop
+ExecStart=/usr/bin/docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d
+ExecStop=/usr/bin/docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml stop
 TimeoutStartSec=5min
 TimeoutStopSec=2min
 

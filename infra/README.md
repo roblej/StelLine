@@ -1,0 +1,145 @@
+# StelLine 운영 인프라 (GitHub Actions + Tailscale + GHCR)
+
+이 문서는 `main` 브랜치 푸시 시 백엔드/프론트엔드 이미지를 GHCR에 발행하고, Tailscale SSH로 운영 서버에 자동 배포하며, 새 서버는 `bootstrap.sh`로 한 번에 준비하는 방법을 설명합니다.
+
+## 전체 흐름
+
+1. `apps/backend/**` 변경 → `Backend CI/CD` 테스트 → `ghcr.io/roblej/stelline-be` 발행 → 운영 서버 `backend` 재기동
+2. `apps/web/**` 변경 → `Frontend CI/CD` 빌드 → `ghcr.io/roblej/stelline-fe` 발행 → 운영 서버 `frontend` 재기동
+3. 운영 서버 최초 구성 또는 Waydroid/APK 설치 → `Bootstrap Server` 수동 실행 (`workflow_dispatch`)
+
+배포는 `SERVER_USER@SERVER_TAILSCALE_IP`로 Tailscale SSH 접속 후 진행되며, 서버에는 SSH 개인키를 저장하지 않습니다. `docker login ghcr.io`는 GitHub Actions의 `GITHUB_TOKEN`을 표준입력으로만 전달하고 작업 종료 시 항상 `docker logout ghcr.io`를 실행합니다.
+
+## 1. Tailscale Admin Console 설정
+
+### ACL (`Access Controls`)
+
+GitHub Actions가 발급받는 노드에 `tag:ci`를 붙이고, `tag:ci`에서 운영 서버로 Tailscale SSH가 가능하도록 허용합니다. 서버 노드에는 별도 태그(예: `tag:server`)를 붙이거나, 아래 `dst`를 실제 서버 호스트명/태그로 맞춥니다.
+
+```json
+{
+  "tagOwners": {
+    "tag:ci": ["autogroup:admin"],
+    "tag:server": ["autogroup:admin"]
+  },
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["tag:ci"],
+      "dst": ["tag:server"],
+      "users": ["autogroup:nonroot"]
+    }
+  ]
+}
+```
+
+- `users`는 서버 계정에 맞게 조정합니다(예: `SERVER_USER`와 동일한 계정).
+- 운영 서버 방화벽/보안그룹은 Tailscale 인터페이스에서의 SSH(22)와 서비스 포트 접근을 허용해야 합니다.
+
+### OAuth Client 생성
+
+1. Tailscale Admin Console → **Settings → OAuth clients → Generate OAuth client**
+2. Scopes: **Auth Keys → Write** (tag이 붙은 노드 등록용, `tailscale/github-action@v3` 필수)
+3. Tags: `tag:ci`
+4. 생성된 Client ID / Secret을 GitHub Secrets에 등록합니다.
+
+### 서버 최초 1회 설정
+
+운영 서버에 Tailscale이 로그인된 상태에서 Tailscale SSH를 활성화합니다.
+
+```bash
+sudo tailscale set --ssh
+tailscale ip -4
+```
+
+출력된 Tailscale IP를 GitHub Secret `SERVER_TAILSCALE_IP`에 넣습니다. 서버에 별도 SSH 공개키/개인키를 배포할 필요는 없습니다.
+
+## 2. GitHub Secrets
+
+Repository → **Settings → Secrets and variables → Actions**에 아래 4개를 등록합니다.
+
+| Secret | 설명 |
+| --- | --- |
+| `TS_OAUTH_CLIENT_ID` | Tailscale OAuth Client ID |
+| `TS_OAUTH_SECRET` | Tailscale OAuth Client Secret |
+| `SERVER_TAILSCALE_IP` | 운영 서버의 Tailscale IPv4 주소 |
+| `SERVER_USER` | 운영 서버 리눅스 계정명 (`sudo` 사용 가능해야 함) |
+
+`GITHUB_TOKEN`은 워크플로 권한(`packages: write/read`)으로 자동 제공되므로 별도 Secret이 필요 없습니다.
+
+> **`SERVER_USER` 사전 조건 (`Bootstrap Server` 실행 시)**: 부트스트랩은 SSH 비대화형 세션에서 Docker/systemd/Waydroid를 설치하므로 `SERVER_USER`에게 **비밀번호 없이 실행 가능한 sudo(`NOPASSWD`)** 가 설정되어 있어야 합니다. 예: `/etc/sudoers.d/stelline-bootstrap`에 `<SERVER_USER> ALL=(ALL) NOPASSWD:ALL`을 추가하고 `visudo -cf`로 검증합니다. `NOPASSWD`가 없으면 `bootstrap.sh`가 `Non-interactive sudo (NOPASSWD) is required for bootstrap...` 오류로 즉시 중단합니다.
+
+## 3. 최초 부트스트랩 (`Bootstrap Server`)
+
+GitHub Actions → **Bootstrap Server** → **Run workflow**에서 아래 입력을 선택합니다.
+
+- `install_waydroid`: Waydroid + AlertApp APK 자동 설치 여부 (기본 `false`)
+- `ollama_model`: 스택 기동 후 `ollama pull` 할 모델명 (선택, 비우면 `.env`의 `CAFE_ANALYSIS_MODEL` 사용)
+
+워크플로는 다음을 수행합니다.
+
+1. (Waydroid 선택 시) `apps/alert-app` 디버그 APK 빌드
+2. `infra/`, `apps/backend/ops/naver_browser_reader.py`, (선택 시) APK를 `~/StelLine`에 tar 업로드
+3. **System phase**: `~/StelLine/infra/scripts/bootstrap.sh --phase=system` 실행 (Docker 설치가 선행되므로 GHCR 로그인 전에 완료)
+4. `.env`에 `DB_PASSWORD`와 `TAILSCALE_IP`가 채워져 있으면 **Stack phase**: 서버 잠금(`flock -w 300 /tmp/stelline-deploy.lock`) 안에서 GHCR 로그인 → `bootstrap.sh --phase=stack` 실행 → 종료 시 항상 `docker logout ghcr.io`
+
+`bootstrap.sh`는 우분투/데비안 서버에서 다음을 **멱등하게** 수행합니다. 기본값(`--phase=all`)은 `system` + `stack`을 한 번에 실행하며, 수동 실행 시에도 동일하게 동작합니다.
+
+- (`--phase=system` 또는 `all`) 비-root이면 `sudo -n true`로 비대화형 sudo 확인, Docker Engine 및 `docker compose` 플러그인 설치, 현재 사용자 `docker` 그룹 추가
+- 현재 Tailscale IPv4 감지 후 `infra/systemd/stelline.service`의 `<USER>`, `<TAILSCALE_IP>` 치환 및 `/etc/systemd/system` 설치/활성화 (서비스는 `.env`와 `.deploy.env`를 함께 `--env-file`로 읽음)
+- 사용자 systemd 유닛(`stelline-cafe-chromium.service`, `stelline-cafe-reader.service`)을 `~/.config/systemd/user/`에 설치
+- 외부 볼륨 `stelline-ollama` 생성
+- `~/StelLine/.env`가 없으면 `infra/env/.env.example`을 복사(`chmod 600`)하고 비밀값 입력 안내, `~/StelLine/.deploy.env`가 없으면 빈 파일(`chmod 600`) 생성
+- (`--phase=stack` 또는 `all`) `.env`에 `DB_PASSWORD`와 `TAILSCALE_IP`가 채워져 있으면 `--env-file .env --env-file .deploy.env`로 `docker compose pull` + `up -d`, 모델이 설정되어 있으면 `ollama pull` 실행
+- (`--phase=system` 또는 `all`) `INSTALL_WAYDROID=true`이면 binder 지원 확인 → 공식 Waydroid 저장소 설치 → `waydroid init -s GAPPS` → `waydroid-container.service` 시작 → APK 설치 및 알림 리스너 권한 부여 시도
+
+> `.env`가 없거나 필수 값이 비어 있으면 스택 기동만 건너뛰고 `.env` 생성/안내 후 정상 종료합니다. 값을 채운 뒤 `Bootstrap Server`를 다시 실행하거나 서버에서 `bash ~/StelLine/infra/scripts/bootstrap.sh --phase=stack`을 재실행하세요.
+
+### 서버에서 직접 실행
+
+```bash
+INSTALL_WAYDROID=true \
+OLLAMA_MODEL=your-model-name \
+ALERT_APP_APK="$HOME/StelLine/apps/alert-app/app/build/outputs/apk/debug/app-debug.apk" \
+bash ~/StelLine/infra/scripts/bootstrap.sh
+```
+
+## 4. `main` 자동 배포
+
+- 백엔드/웹 워크플로는 `main` 대상 `push`와 `workflow_dispatch`에서만 테스트/빌드 후 GHCR에 `:<GITHUB_SHA>`와 `:latest`를 발행합니다.
+- 발행과 배포를 각각 단일 `publish_and_deploy` 잡으로 합치고 서비스별 동시성 그룹(`stelline-backend-release`, `stelline-web-release`, `cancel-in-progress: false`)으로 순차 실행해, 이전 커밋이 새 커밋을 추월하지 못하게 합니다.
+- 배포 스크립트는 서버의 `~/StelLine/.deploy.env`에 `BE_IMAGE_TAG=<sha>` 또는 `FE_IMAGE_TAG=<sha>`를 원자적으로 갱신(임시 파일 작성 후 `mv`)하고, `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull <service>` → `up -d --no-deps <service>` → 헬스체크 확인을 수행합니다.
+- 서버 재부팅 후에도 `stelline.service`와 `bootstrap.sh`가 `.deploy.env`를 읽어 마지막 배포 SHA로 기동합니다(`latest`로 되돌아가지 않음).
+- 모든 원격 서버 작업(파일 동기화, GHCR 로그인/로그아웃, compose 실행)은 서버의 `flock -w 300 /tmp/stelline-deploy.lock`으로 직렬화되어 백엔드/프론트엔드/부트스트랩이 서로 충돌하지 않습니다.
+- `infra/compose.prod.yml`의 서비스 이미지는 `BE_IMAGE_TAG`/`FE_IMAGE_TAG`(기본 `latest`)로 선택하며, 배포 시 `GITHUB_SHA` 태그를 명시해 재현 가능하게 기동합니다.
+- Tailscale SSH가 실패하거나 헬스체크가 실패하면 잡이 실패합니다.
+
+## 5. Waydroid 수동 1회 작업 (중요)
+
+자동화는 Waydroid 초기화, AlertApp APK 설치, 알림 리스너 권한 부여까지만 시도합니다. 아래 작업은 반드시 서버의 그래픽 세션에서 **수동으로 1회** 완료해야 합니다.
+
+1. Waydroid 안에 **네이버 카페 앱 설치**
+2. 네이버 계정 **1회 로그인** (로그인 세션 유지)
+3. **AlertApp 서버 URL 설정**: `http://<SERVER_TAILSCALE_IP>:8080` (예: `http://100.64.0.10:8080`)으로 입력합니다. **`http://127.0.0.1:8080`을 입력하면 안 됩니다.** Waydroid 컨테이너 내부의 `127.0.0.1`은 운영 서버의 StelLine 백엔드가 아니므로 알림 웹훅이 전달되지 않습니다.
+4. **웹훅 전달 확인**: 테스트 알림을 발생시키거나 알림 리스너 권한을 허용한 뒤, 백엔드 로그/DB에서 알림 수신을 확인합니다.
+
+> **디버그 APK 서명 키 주의**: CI가 빌드하는 `app-debug.apk`는 디버그 서명 키로 서명됩니다. 서버에서 다른 디버그 키로 다시 빌드한 APK를 재설치하면 서명 불일치로 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`류 오류가 날 수 있습니다. 이 경우 기존 앱을 제거(`waydroid app remove com.stelline.alert`)한 뒤 다시 설치하고, 알림 리스너 권한과 AlertApp 서버 URL을 다시 설정하세요.
+
+세션이 아직 없으면 스크립트가 설치를 건너뛰고 `waydroid session start` 안내를 출력합니다. 그래픽 원격 접속(예: RDP/VNC/scrcpy 등)으로 Waydroid UI에 접근해 위 작업을 마친 뒤, 필요하면 `ALERT_APP_APK`와 함께 부트스트랩을 다시 실행하세요. `CAFE_ANALYSIS_WORKER_ENABLED=true`는 네이버 카페 로그인과 알림 권한이 준비된 뒤에 켜는 것을 권장합니다.
+
+## 6. 선택: Cafe 브라우저 리더 사전 준비
+
+`CAFE_ARTICLE_BROWSER_URL`/`TOKEN`으로 로그인된 네이버 카페 본문 수집을 켜려면 서버에 아래가 준비되어 있어야 합니다.
+
+- **Chromium (snap)**: `snap install chromium`으로 설치해 `/snap/bin/chromium` 경로가 존재해야 합니다(`stelline-cafe-chromium.service`가 이 경로를 실행).
+- **Python `websocket-client`**: `python3 -c 'import websocket'`가 성공해야 합니다(예: `sudo apt-get install -y python3-websocket` 또는 `python3 -m pip install websocket-client`). `stelline-cafe-reader.service`는 `/usr/bin/python3`으로 `naver_browser_reader.py`를 실행합니다.
+- **사용자 systemd 유닛 활성화**: 부트스트랩이 `~/.config/systemd/user/`에 유닛을 설치하므로, 서버 계정으로 로그인한 뒤 활성화합니다. 재부팅 후에도 유지하려면 linger를 켭니다.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now stelline-cafe-chromium.service
+systemctl --user enable --now stelline-cafe-reader.service
+sudo loginctl enable-linger "$USER"
+```
+
+- `.env`의 `CAFE_ARTICLE_BROWSER_BIND`, `CAFE_ARTICLE_BROWSER_URL`, `CAFE_ARTICLE_BROWSER_CAFE_IDS`, `CAFE_ARTICLE_BROWSER_TOKEN`을 함께 설정하고, 최초 1회 Chromium 프로필에서 네이버 로그인을 완료하세요.
