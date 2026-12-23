@@ -22,6 +22,10 @@ ALLOWED_CAFES = {int(value) for value in os.environ["CAFE_ARTICLE_BROWSER_CAFE_I
 ARTICLE_PATH = re.compile(r"/articles/([1-9][0-9]{0,11})/([1-9][0-9]{0,11})")
 
 
+class NaverSessionExpiredError(Exception):
+    pass
+
+
 def browser_request(path, method="GET"):
     with urlopen(Request(CDP + path, method=method), timeout=3) as response:
         return response.read()
@@ -63,7 +67,7 @@ def read_article(cafe_id, article_id):
                     page = json.loads(value)
                     address = urlsplit(page["url"])
                     if address.hostname == "nid.naver.com":
-                        return None
+                        raise NaverSessionExpiredError("Naver login session expired")
                     if address.scheme == "https" and address.hostname == "apis.naver.com" and address.path == path:
                         try:
                             data = json.loads(page["text"])
@@ -94,6 +98,22 @@ class ArticleHandler(BaseHTTPRequestHandler):
             return
         try:
             article = read_article(int(match[1]), int(match[2]))
+        except NaverSessionExpiredError:
+            self.log_error(
+                "Naver login session expired while reading cafe=%s article=%s",
+                match[1],
+                match[2],
+            )
+            body = json.dumps({
+                "code": "NAVER_SESSION_EXPIRED",
+                "message": "Naver login session expired in the signed-in Chromium profile",
+            }).encode()
+            self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         except (OSError, RuntimeError, ValueError, KeyError, websocket.WebSocketException):
             self.send_error(HTTPStatus.BAD_GATEWAY, "Browser unavailable")
             return

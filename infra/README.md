@@ -112,6 +112,7 @@ bash ~/StelLine/infra/scripts/bootstrap.sh
 - 서버 재부팅 후에도 `stelline.service`와 `bootstrap.sh`가 `.deploy.env`를 읽어 마지막 배포 SHA로 기동합니다(`latest`로 되돌아가지 않음).
 - 모든 원격 서버 작업(파일 동기화, GHCR 로그인/로그아웃, compose 실행)은 서버의 `flock -w 300 /tmp/stelline-deploy.lock`으로 직렬화되어 백엔드/프론트엔드/부트스트랩이 서로 충돌하지 않습니다.
 - `infra/compose.prod.yml`의 서비스 이미지는 `BE_IMAGE_TAG`/`FE_IMAGE_TAG`(기본 `latest`)로 선택하며, 배포 시 `GITHUB_SHA` 태그를 명시해 재현 가능하게 기동합니다.
+- `Backend CI/CD`는 `infra/compose.prod.yml`, `infra/monitoring/**`, `apps/backend/ops/naver_browser_reader.py`도 `~/StelLine`에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `.env`에 `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 `prometheus`/`grafana`도 함께 `up -d`로 반영합니다.
 - Tailscale SSH가 실패하거나 헬스체크가 실패하면 잡이 실패합니다.
 
 ## 5. Waydroid 수동 1회 작업 (중요)
@@ -143,3 +144,78 @@ sudo loginctl enable-linger "$USER"
 ```
 
 - `.env`의 `CAFE_ARTICLE_BROWSER_BIND`, `CAFE_ARTICLE_BROWSER_URL`, `CAFE_ARTICLE_BROWSER_CAFE_IDS`, `CAFE_ARTICLE_BROWSER_TOKEN`을 함께 설정하고, 최초 1회 Chromium 프로필에서 네이버 로그인을 완료하세요.
+
+## 7. 네이버 카페 Chromium 프로필 재로그인 운영 절차
+
+전용 Chromium 프로필의 네이버 로그인 세션이 만료되면 리더가 `HTTP 503`과 `{"code": "NAVER_SESSION_EXPIRED", ...}`를 반환하고, 백엔드는 ERROR 로그와 `stelline_naver_session_expired` 메트릭(`1`)을 남깁니다. 이때 아래 순서로 재로그인합니다.
+
+1. **세션 만료 확인**
+   ```bash
+   journalctl --user -u stelline-cafe-reader.service -n 100 --no-pager | grep "Naver login session expired"
+   ```
+   백엔드 로그에서도 `Naver browser login session expired while processing cafe analysis job ... Re-login the dedicated Chromium profile.` 메시지를 확인합니다.
+
+2. **리더와 Chromium 중지** (같은 프로필을 동시에 열지 않도록 먼저 중지합니다)
+   ```bash
+   systemctl --user stop stelline-cafe-reader.service
+   systemctl --user stop stelline-cafe-chromium.service
+   ```
+
+3. **전용 프로필에서 네이버 다시 로그인**
+   서버의 그래픽 세션(VNC/RDP 또는 Tailscale을 통한 원격 데스크톱)에서 아래 명령으로 Chromium을 실행해 네이버 로그인을 완료합니다. 프로필 경로는 `stelline-cafe-chromium.service`의 `--user-data-dir=%h/snap/chromium/common/stelline-cafe-profile`과 **동일해야** 합니다.
+   ```bash
+   /snap/bin/chromium \
+     --user-data-dir="$HOME/snap/chromium/common/stelline-cafe-profile" \
+     https://nid.naver.com/nidlogin.login
+   ```
+   로그인 후 네이버 카페에 정상 접속되는지 확인하고 Chromium 창을 모두 닫습니다. (프로필 잠금 파일이 남지 않도록 완전히 종료합니다.)
+
+4. **서비스 재시작**
+   ```bash
+   systemctl --user start stelline-cafe-chromium.service
+   systemctl --user start stelline-cafe-reader.service
+   systemctl --user status stelline-cafe-chromium.service stelline-cafe-reader.service --no-pager
+   ```
+   Chromium은 `--remote-debugging-port=19222`로 기동되며, 리더는 18782 포트에서 요청을 받습니다.
+
+5. **복구 확인**
+   ```bash
+   curl -fsS -H "Authorization: Bearer $CAFE_ARTICLE_BROWSER_TOKEN" \
+     "http://$CAFE_ARTICLE_BROWSER_BIND:18782/articles/<cafeId>/<articleId>"
+   ```
+   `503 NAVER_SESSION_EXPIRED` 대신 `200`과 기사 JSON이 반환되어야 합니다. 다음 정상 기사 수집이 성공하면 백엔드가 `stelline_naver_session_expired` 게이지를 `0`으로 되돌리고, Grafana의 `Naver Login Session Expired` 경보는 자동으로 해제됩니다. 필요하면 백엔드 로그와 Grafana Alerting 화면에서 해제 상태를 확인하세요.
+
+## 8. Prometheus + Grafana + Discord 경보 설정
+
+모니터링 스택은 `infra/compose.prod.yml`의 `prometheus`(9090)와 `grafana`(3200) 서비스이며 `profiles: ["monitoring"]`로 **명시적으로 옵트인**합니다. `COMPOSE_PROFILES=monitoring`을 설정하지 않은 서버에서는 백엔드 배포/재부팅 시 모니터링 서비스나 필수 비밀값이 요구되지 않습니다. 백엔드는 `/actuator/prometheus`를 공개하고 `stelline_naver_session_expired`(게이지, `NaN`=아직 관측 전, 0=정상, 1=만료)와 `stelline_naver_session_expired_events_total`(누적 만료 감지 횟수) 메트릭을 노출합니다.
+
+1. **Discord Webhook 발급**
+   Discord 채널 → **설정 → 연동(Integrations) → Webhook 만들기(New Webhook)** 에서 운영 알림 채널의 Webhook URL을 복사합니다.
+
+2. **`.env` 설정**
+   서버의 `~/StelLine/.env`에 아래 값을 채웁니다(`infra/env/.env.example` 참고). `TAILSCALE_IP`는 기존 값 그대로 두면 됩니다.
+   ```dotenv
+   COMPOSE_PROFILES=monitoring
+   GRAFANA_ADMIN_USER=admin
+   GRAFANA_ADMIN_PASSWORD=<강력한 비밀번호>
+   DISCORD_ALERT_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   ```
+   `COMPOSE_PROFILES=monitoring`을 켜면 `GRAFANA_ADMIN_PASSWORD`와 `DISCORD_ALERT_WEBHOOK_URL`이 필수이며, 누락 시 Compose가 즉시 실패합니다. 또한 `COMPOSE_PROFILES=monitoring`이 `.env`에 있으므로 재부팅 후 `stelline.service`가 `prometheus`/`grafana`도 자동으로 함께 기동합니다.
+   스택을 적용합니다.
+   ```bash
+   cd ~/StelLine
+   docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d prometheus grafana
+   ```
+   `Backend CI/CD`는 `infra/monitoring/`과 `apps/backend/ops/naver_browser_reader.py`를 서버에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 배포 시 `prometheus`/`grafana`도 함께 `up -d`로 갱신합니다.
+
+3. **접속 확인**
+   - Prometheus: `http://<TAILSCALE_IP>:9090` — **Status → Targets**에서 `stelline-backend`가 `UP`인지 확인합니다.
+   - Grafana: `http://<TAILSCALE_IP>:3200` — `.env`의 관리자 계정으로 로그인합니다. `StelLine` 폴더의 `Naver Login Session Expired` 규칙과 `discord-ops` contact point/notification policy가 자동 프로비저닝됩니다.
+   - 백엔드 메트릭 직접 확인:
+     ```bash
+     curl -s "http://<TAILSCALE_IP>:8080/actuator/prometheus" | grep stelline_naver_session_expired
+     ```
+     또는 Prometheus 쿼리에서 `stelline_naver_session_expired`를 실행해 현재 값(`NaN`/0/1)을 확인합니다. 백엔드 재기동 직후처럼 아직 브라우저 호출이 없으면 `NaN`이며, 경보 규칙은 `noDataState: KeepLast`로 이전 상태를 유지해 재기동 중 잘못된 해제 알림을 보내지 않습니다.
+
+4. **경보 동작**
+   `stelline_naver_session_expired > 0`이 감지되면 `discord-ops`로 한국어 요약/설명 알림이 전송됩니다. 세션 재로그인 후 정상 기사 수집으로 메트릭이 `0`이 되면 Grafana가 자동으로 해제 알림을 보냅니다(`disableResolveMessage: false`).

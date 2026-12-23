@@ -1,0 +1,56 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: stelline-ops
+    folder: StelLine
+    interval: 1m
+    rules:
+      - uid: naver-session-expired
+        title: Naver Login Session Expired
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: stelline_naver_session_expired
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: KeepLast
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "네이버 카페 로그인 세션이 만료되었습니다"
+          description: "전용 Chromium 프로필의 네이버 카페 로그인 세션이 만료되어 기사 본문을 읽을 수 없습니다. infra/README.md의 '네이버 카페 Chromium 프로필 재로그인 운영 절차'에 따라 재로그인한 뒤 서비스를 재시작하세요."
+        labels:
+          severity: critical
+        isPaused: false

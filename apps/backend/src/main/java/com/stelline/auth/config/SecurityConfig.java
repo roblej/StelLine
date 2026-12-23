@@ -44,7 +44,8 @@ public class SecurityConfig {
                                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                                        .requestMatchers(HttpMethod.GET ,
                                                         "/api/v1/timeline-events/**",
-                                                        "/actuator/health").permitAll()
+                                                        "/actuator/health",
+                                                        "/actuator/prometheus").permitAll()
                                        .requestMatchers(HttpMethod.POST,
                                                         "/api/v1/admin/auth/login",
                                                         "/api/v1/admin/auth/logout",

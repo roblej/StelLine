@@ -1,0 +1,11 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: discord-ops
+    receivers:
+      - uid: discord-ops
+        type: discord
+        settings:
+          url: ${DISCORD_ALERT_WEBHOOK_URL}
+        disableResolveMessage: false

@@ -24,6 +24,7 @@ import org.springframework.web.client.RestClient;
 
 import com.stelline.naver.config.NaverCafeBoardProperties;
 import com.stelline.naver.dto.CafeNoticeArticle;
+import com.stelline.naver.exception.NaverSessionExpiredException;
 import com.stelline.naver.service.NaverCafeNoticeBoardService;
 import com.stelline.naver.service.NaverCafeArticleDetailService;
 
@@ -162,6 +163,8 @@ public class CafeAnalysisWorker {
                 throw new IllegalStateException("Queued cafe is no longer configured");
             }
             analyze(job, cafe);
+        } catch (NaverSessionExpiredException ex) {
+            log.error("Naver browser login session expired while processing cafe analysis job {} (cafeId={}). Re-login the dedicated Chromium profile.", job.hash(), job.cafeId());
         } catch (RuntimeException ex) {
             log.warn("Cafe analysis job {} will retry ({})", job.hash(), ex.getClass().getSimpleName());
         }

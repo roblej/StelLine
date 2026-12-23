@@ -51,6 +51,14 @@ class AdminAuthSecurityTest {
     }
 
     @Test
+    void prometheusEndpointIsPublicAndExposesSessionMetric() throws Exception {
+        mockMvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "stelline_naver_session_expired")));
+    }
+
+    @Test
     void publicTimelineRequestIsAllowedWithoutAuthentication() throws Exception {
         mockMvc.perform(get("/api/v1/timeline-events"))
                 .andExpect(status().isOk());

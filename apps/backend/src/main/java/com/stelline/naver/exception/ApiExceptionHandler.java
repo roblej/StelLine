@@ -39,6 +39,16 @@ public class ApiExceptionHandler {
         );
     }
 
+    @ExceptionHandler(NaverSessionExpiredException.class)
+    ProblemDetail handleNaverSessionExpired(NaverSessionExpiredException exception) {
+        return problem(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Naver login session expired",
+                exception.getMessage(),
+                "naver-session-expired"
+        );
+    }
+
     @ExceptionHandler(NaverSearchException.class)
     ProblemDetail handleNaverSearch(NaverSearchException exception) {
         return problem(

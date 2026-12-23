@@ -6,12 +6,15 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import com.stelline.naver.dto.CafeArticleDetail;
 import com.stelline.naver.exception.NaverSearchException;
+import com.stelline.naver.exception.NaverSessionExpiredException;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.HttpClientErrorException;
@@ -27,14 +30,20 @@ public class NaverCafeArticleDetailService {
     private final RestClient restClient;
     private final RestClient browser;
     private final String browserToken;
+    private final JsonMapper jsonMapper;
+    private final NaverSessionMetrics sessionMetrics;
 
     public NaverCafeArticleDetailService(
             RestClient naverRestClient,
+            JsonMapper jsonMapper,
+            NaverSessionMetrics sessionMetrics,
             @Value("${stelline.analysis.browser-url:}") String browserUrl,
             @Value("${stelline.analysis.browser-token:}") String browserToken
     ) {
         this.restClient = naverRestClient;
         this.browserToken = browserToken;
+        this.jsonMapper = jsonMapper;
+        this.sessionMetrics = sessionMetrics;
         if (browserUrl.isBlank()) {
             browser = null;
         } else {
@@ -75,11 +84,31 @@ public class NaverCafeArticleDetailService {
                     .headers(headers -> headers.setBearerAuth(browserToken))
                     .retrieve()
                     .body(JsonNode.class);
-            return articleFrom(response, articleId);
+            var article = articleFrom(response, articleId);
+            article.ifPresent(ignored -> sessionMetrics.recordHealthy());
+            return article;
+        } catch (HttpServerErrorException.ServiceUnavailable exception) {
+            if (isSessionExpired(exception.getResponseBodyAsString())) {
+                sessionMetrics.recordExpired();
+                throw new NaverSessionExpiredException();
+            }
+            throw new NaverSearchException(exception);
         } catch (HttpClientErrorException.NotFound exception) {
             return Optional.empty();
         } catch (RestClientException exception) {
             throw new NaverSearchException(exception);
+        }
+    }
+
+    private boolean isSessionExpired(String body) {
+        if (body == null || body.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode payload = jsonMapper.readTree(body);
+            return "NAVER_SESSION_EXPIRED".equals(payload.path("code").asText(null));
+        } catch (RuntimeException exception) {
+            return false;
         }
     }
 

@@ -7,12 +7,14 @@ on:
       - 'apps/backend/**'
       - '.github/workflows/backend.yml'
       - 'infra/compose.prod.yml'
+      - 'infra/monitoring/**'
   pull_request:
     branches: [main]
     paths:
       - 'apps/backend/**'
       - '.github/workflows/backend.yml'
       - 'infra/compose.prod.yml'
+      - 'infra/monitoring/**'
   workflow_dispatch:
 
 permissions:
@@ -96,7 +98,10 @@ jobs:
           )
           REMOTE="${SERVER_USER}@${SERVER_TAILSCALE_IP}"
 
+          DEPLOY_PAYLOAD_B64="$(tar -czf - infra/compose.prod.yml infra/monitoring apps/backend/ops/naver_browser_reader.py | base64 | tr -d '\r\n')"
+
           {
+            printf 'DEPLOY_PAYLOAD_B64=%q\n' "$DEPLOY_PAYLOAD_B64"
             printf 'GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
             printf 'GHCR_ACTOR=%q\n' "$GHCR_ACTOR"
             printf 'BE_IMAGE_TAG=%q\n' "$IMAGE_TAG"
@@ -108,13 +113,13 @@ jobs:
           trap cleanup EXIT
           cd "$HOME/StelLine"
           test -f .env || { echo "Missing ~/StelLine/.env on server" >&2; exit 1; }
-          mkdir -p "$HOME/StelLine/infra"
-          cat > "$HOME/StelLine/infra/compose.prod.yml" <<'COMPOSE_EOF'
-          REMOTE_DEPLOY
-            cat infra/compose.prod.yml
-            cat <<'REMOTE_DEPLOY'
-          COMPOSE_EOF
+          printf '%s' "$DEPLOY_PAYLOAD_B64" | base64 -d | tar -xzf - -C "$HOME/StelLine"
           test -f infra/compose.prod.yml || { echo "Missing ~/StelLine/infra/compose.prod.yml" >&2; exit 1; }
+          test -d infra/monitoring || { echo "Missing ~/StelLine/infra/monitoring" >&2; exit 1; }
+          test -f apps/backend/ops/naver_browser_reader.py || { echo "Missing ~/StelLine/apps/backend/ops/naver_browser_reader.py" >&2; exit 1; }
+          if XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user is-active --quiet stelline-cafe-reader.service 2>/dev/null; then
+            XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user restart stelline-cafe-reader.service
+          fi
           touch "$HOME/StelLine/.deploy.env"
           chmod 600 "$HOME/StelLine/.deploy.env"
           tmp="$(mktemp "$HOME/StelLine/.deploy.env.XXXXXX")"
@@ -125,6 +130,9 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull backend
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps backend
+          if grep -Eq '^[[:space:]]*COMPOSE_PROFILES=.*monitoring' .env; then
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d prometheus grafana
+          fi
           REMOTE_DEPLOY
           } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'
 

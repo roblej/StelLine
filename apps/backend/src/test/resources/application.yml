@@ -9,6 +9,15 @@ spring:
     open-in-view: false
   flyway:
     enabled: true
+  test:
+    metrics:
+      export: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
 
 stelline:
   naver:
