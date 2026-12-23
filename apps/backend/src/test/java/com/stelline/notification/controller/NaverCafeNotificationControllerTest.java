@@ -1,5 +1,8 @@
 package com.stelline.notification.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -18,9 +21,12 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.stelline.analysis.CafeAnalysisWorker;
+import com.stelline.monitoring.StelLinePipelineMetrics;
 import com.stelline.naver.dto.CafeArticleCandidate;
 import com.stelline.naver.dto.CafeArticleSearchResult;
 import com.stelline.naver.dto.CafeNoticeArticle;
@@ -31,9 +37,13 @@ import com.stelline.notice.dto.StoredCafeArticle;
 import com.stelline.notice.service.CafeArticleDraftService;
 import com.stelline.timeline.domain.TimelineEventStatus;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
 @WebMvcTest(NaverCafeNotificationController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import(NaverCafeNotificationTitleExtractor.class)
+@Import({NaverCafeNotificationTitleExtractor.class, StelLinePipelineMetrics.class,
+        NaverCafeNotificationControllerTest.MetricsConfig.class})
 class NaverCafeNotificationControllerTest {
 
     private static final String ENDPOINT = "/api/v1/notifications/naver-cafe";
@@ -56,8 +66,24 @@ class NaverCafeNotificationControllerTest {
     @MockitoBean
     private CafeAnalysisWorker analysisWorker;
 
+    @Autowired
+    private MeterRegistry meterRegistry;
+
+    static class MetricsConfig {
+        @Bean
+        MeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
+    }
+
+    private double notificationCount(String outcome) {
+        return meterRegistry.get("stelline.notification.received")
+                .tag("outcome", outcome).counter().count();
+    }
+
     @Test
     void triggersExactTitleSearchFromAndroidNotification() throws Exception {
+        double before = notificationCount("fallback_search");
         String title = "새 굿즈 안내";
         var candidate = new CafeArticleCandidate(
                 title,
@@ -110,6 +136,7 @@ class NaverCafeNotificationControllerTest {
                 candidate,
                 Instant.parse("2026-07-26T08:00:00Z")
         );
+        assertThat(notificationCount("fallback_search")).isEqualTo(before + 1);
     }
 
     @Test
@@ -186,6 +213,10 @@ class NaverCafeNotificationControllerTest {
     @Test
     void queuesConfiguredCafeWithoutUsingProductionStorage() throws Exception {
         given(analysisWorker.accepts("configured cafe")).willReturn(true);
+        given(analysisWorker.enqueue(
+                PAYLOAD_HASH, "일정 공지", "작성자", 1785052800000L, "configured cafe"))
+                .willReturn(true);
+        double before = notificationCount("enqueued");
 
         mockMvc.perform(post(ENDPOINT)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -195,6 +226,25 @@ class NaverCafeNotificationControllerTest {
                 .andExpect(jsonPath("$.storedArticle").doesNotExist());
 
         verify(analysisWorker).enqueue(PAYLOAD_HASH, "일정 공지", "작성자", 1785052800000L, "configured cafe");
+        verifyNoInteractions(searchService, noticeBoardService, draftService);
+        assertThat(notificationCount("enqueued")).isEqualTo(before + 1);
+    }
+
+    @Test
+    void countsDuplicateWhenWorkerIgnoresExistingJob() throws Exception {
+        given(analysisWorker.accepts("configured cafe")).willReturn(true);
+        given(analysisWorker.enqueue(
+                PAYLOAD_HASH, "일정 공지", "작성자", 1785052800000L, "configured cafe"))
+                .willReturn(false);
+        double before = notificationCount("duplicate");
+
+        mockMvc.perform(post(ENDPOINT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validPayload("configured cafe", "작성자님의 새글: 일정 공지")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.storedArticle").doesNotExist());
+
+        assertThat(notificationCount("duplicate")).isEqualTo(before + 1);
         verifyNoInteractions(searchService, noticeBoardService, draftService);
     }
 

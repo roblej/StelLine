@@ -49,7 +49,8 @@ public class SecurityConfig {
                                        .requestMatchers(HttpMethod.POST,
                                                         "/api/v1/admin/auth/login",
                                                         "/api/v1/admin/auth/logout",
-                                                        "/api/v1/notifications/naver-cafe").permitAll()
+                                                        "/api/v1/notifications/naver-cafe",
+                                                        "/api/v1/notifications/heartbeat").permitAll()
                                        .requestMatchers(HttpMethod.GET,
                                                         "/api/v1/admin/auth/me").permitAll()
                                         .requestMatchers("/api/v1/admin/**",

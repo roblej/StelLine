@@ -132,6 +132,7 @@ jobs:
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps backend
           if grep -Eq '^[[:space:]]*COMPOSE_PROFILES=.*monitoring' .env; then
             docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d prometheus grafana
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml restart grafana
           fi
           REMOTE_DEPLOY
           } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'

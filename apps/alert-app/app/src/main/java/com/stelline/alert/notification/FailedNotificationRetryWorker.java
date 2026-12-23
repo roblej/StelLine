@@ -82,9 +82,11 @@ public final class FailedNotificationRetryWorker {
                     NotificationWebhookClient.send(serverBaseUrl, payload);
 
             if ("SUCCEEDED".equals(result.status)) {
+                CollectorTelemetryStore.recordSendSuccess(context);
                 Log.i(TAG, "Retry succeeded for " + payload.optString("payloadHash")
                         + " after " + (attempts + 1) + " attempts");
             } else {
+                CollectorTelemetryStore.recordSendFailure(context);
                 try {
                     entry.put(ATTEMPTS_KEY, attempts + 1);
                     entry.put("lastRetryAtEpochMillis", System.currentTimeMillis());

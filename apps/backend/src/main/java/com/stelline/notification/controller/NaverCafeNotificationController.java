@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.stelline.analysis.CafeAnalysisWorker;
+import com.stelline.monitoring.StelLinePipelineMetrics;
 import com.stelline.naver.dto.CafeArticleSearchResult;
 import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.naver.exception.NaverSearchException;
@@ -36,19 +37,22 @@ public class NaverCafeNotificationController {
     private final NaverCafeNotificationTitleExtractor titleExtractor;
     private final CafeArticleDraftService draftService;
     private final ObjectProvider<CafeAnalysisWorker> analysisWorker;
+    private final StelLinePipelineMetrics metrics;
 
     public NaverCafeNotificationController(
             CafeArticleTitleSearchService searchService,
             NaverCafeNoticeBoardService noticeBoardService,
             NaverCafeNotificationTitleExtractor titleExtractor,
             CafeArticleDraftService draftService,
-            ObjectProvider<CafeAnalysisWorker> analysisWorker
+            ObjectProvider<CafeAnalysisWorker> analysisWorker,
+            StelLinePipelineMetrics metrics
     ) {
         this.searchService = searchService;
         this.noticeBoardService = noticeBoardService;
         this.titleExtractor = titleExtractor;
         this.draftService = draftService;
         this.analysisWorker = analysisWorker;
+        this.metrics = metrics;
     }
 
     @PostMapping
@@ -58,10 +62,16 @@ public class NaverCafeNotificationController {
         var article = titleExtractor.extractArticle(notification);
         CafeAnalysisWorker worker = analysisWorker.getIfAvailable();
         if (worker != null && worker.accepts(notification.title())) {
-            worker.enqueue(notification.payloadHash(), article.title(), article.author(),
+            boolean enqueued = worker.enqueue(notification.payloadHash(), article.title(), article.author(),
                     notification.postedAtEpochMillis(), notification.title());
+            if (enqueued) {
+                metrics.recordNotificationEnqueued();
+            } else {
+                metrics.recordNotificationDuplicate();
+            }
             return new NaverCafeNotificationSearchResponse(notification.payloadHash(), null, null);
         }
+        metrics.recordNotificationFallbackSearch();
         CafeArticleSearchResult searchResult =
                 searchService.searchExactTitle(article.title());
         StoredCafeArticle storedArticle = storeExactMatch(searchResult);

@@ -54,3 +54,51 @@ groups:
         labels:
           severity: critical
         isPaused: false
+      - uid: collector-device-silence
+        title: Collector Device Silence
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: stelline_collector_heartbeat_age_seconds
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1800
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: KeepLast
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "알림 수집 기기(AlertApp) 응답이 30분 이상 없습니다"
+          description: "Waydroid AlertApp의 heartbeat가 30분 이상 수신되지 않았습니다. Waydroid 실행 상태, 네트워크 및 알림 리스너 권한을 확인하세요."
+        labels:
+          severity: warning
+        isPaused: false

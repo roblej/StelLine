@@ -112,7 +112,7 @@ bash ~/StelLine/infra/scripts/bootstrap.sh
 - 서버 재부팅 후에도 `stelline.service`와 `bootstrap.sh`가 `.deploy.env`를 읽어 마지막 배포 SHA로 기동합니다(`latest`로 되돌아가지 않음).
 - 모든 원격 서버 작업(파일 동기화, GHCR 로그인/로그아웃, compose 실행)은 서버의 `flock -w 300 /tmp/stelline-deploy.lock`으로 직렬화되어 백엔드/프론트엔드/부트스트랩이 서로 충돌하지 않습니다.
 - `infra/compose.prod.yml`의 서비스 이미지는 `BE_IMAGE_TAG`/`FE_IMAGE_TAG`(기본 `latest`)로 선택하며, 배포 시 `GITHUB_SHA` 태그를 명시해 재현 가능하게 기동합니다.
-- `Backend CI/CD`는 `infra/compose.prod.yml`, `infra/monitoring/**`, `apps/backend/ops/naver_browser_reader.py`도 `~/StelLine`에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `.env`에 `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 `prometheus`/`grafana`도 함께 `up -d`로 반영합니다.
+- `Backend CI/CD`는 `infra/compose.prod.yml`, `infra/monitoring/**`, `apps/backend/ops/naver_browser_reader.py`도 `~/StelLine`에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `.env`에 `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 `prometheus`/`grafana`도 함께 `up -d`로 반영한 뒤 `grafana`를 자동 재시작해 갱신된 대시보드/경보 프로비저닝 파일을 다시 읽게 합니다.
 - Tailscale SSH가 실패하거나 헬스체크가 실패하면 잡이 실패합니다.
 
 ## 5. Waydroid 수동 1회 작업 (중요)
@@ -206,7 +206,7 @@ sudo loginctl enable-linger "$USER"
    cd ~/StelLine
    docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d prometheus grafana
    ```
-   `Backend CI/CD`는 `infra/monitoring/`과 `apps/backend/ops/naver_browser_reader.py`를 서버에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 배포 시 `prometheus`/`grafana`도 함께 `up -d`로 갱신합니다.
+   `Backend CI/CD`는 `infra/monitoring/`과 `apps/backend/ops/naver_browser_reader.py`를 서버에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 배포 시 `prometheus`/`grafana`도 함께 `up -d`로 갱신하고 `grafana`를 자동 재시작합니다. Grafana 프로비저닝 파일(대시보드/경보 규칙 등)을 수동으로 갱신한 경우에도 `restart grafana`가 필요합니다.
 
 3. **접속 확인**
    - Prometheus: `http://<TAILSCALE_IP>:9090` — **Status → Targets**에서 `stelline-backend`가 `UP`인지 확인합니다.
@@ -219,3 +219,23 @@ sudo loginctl enable-linger "$USER"
 
 4. **경보 동작**
    `stelline_naver_session_expired > 0`이 감지되면 `discord-ops`로 한국어 요약/설명 알림이 전송됩니다. 세션 재로그인 후 정상 기사 수집으로 메트릭이 `0`이 되면 Grafana가 자동으로 해제 알림을 보냅니다(`disableResolveMessage: false`).
+
+5. **StelLine 운영 대시보드**
+   `infra/monitoring/grafana/provisioning/dashboards/`가 Grafana에 `StelLine 운영 대시보드`(`uid: stelline-overview`)를 `StelLine` 폴더에 자동 프로비저닝합니다. 대시보드는 30초마다 갱신되며 다음을 한 화면에서 보여줍니다.
+
+   - 네이버 로그인 세션 상태, AlertApp 리스너 연결 상태, 마지막 heartbeat 경과 시간
+   - AI 서버(Ollama) 유휴/분석 중 상태, 분석 대기 큐, 앱 재전송 대기 큐
+   - AlertApp 수신/전송 성공/실패 누적 추이와 heartbeat 경과 시간
+   - 서버 알림 수신 결과(`enqueued`/`duplicate`/`fallback_search`), 워커 분석 결과(`success`/`session_expired`/`error`)
+   - Ollama 호출 수와 평균 응답 시간
+   - JVM 힙 메모리 사용량과 HikariCP PostgreSQL 커넥션 풀 상태
+
+   AlertApp은 연결 시·알림 전송 후·5분 주기로 `POST /api/v1/notifications/heartbeat`에 기기 ID, 리스너 상태, 수신/전송/재전송 카운터를 보고합니다. `Collector Device Silence` 경보 규칙은 `stelline_collector_heartbeat_age_seconds > 1800`(30분)이 지속되면 `severity: warning`으로 Discord에 알립니다. AlertApp 변경 사항은 `apps/alert-app`에서 디버그 APK를 다시 빌드·설치해야 반영됩니다.
+
+   ```bash
+   cd apps/alert-app
+   ./gradlew assembleDebug
+   # 생성 APK: apps/alert-app/app/build/outputs/apk/debug/app-debug.apk
+   ```
+
+   서버의 백엔드/모니터링 설정을 갱신한 뒤에는 `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d backend prometheus grafana`로 반영하고, Grafana 프로비저닝 파일 변경 사항은 `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml restart grafana`로 재적용합니다.

@@ -59,6 +59,25 @@ class AdminAuthSecurityTest {
     }
 
     @Test
+    void heartbeatEndpointIsPublic() throws Exception {
+        mockMvc.perform(post("/api/v1/notifications/heartbeat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "deviceId": "android-security-test",
+                                  "appVersion": "0.1.0",
+                                  "listenerConnected": true,
+                                  "receivedCount": 0,
+                                  "sentSuccessCount": 0,
+                                  "sentFailedCount": 0,
+                                  "pendingRetryCount": 0
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deviceId").value("android-security-test"));
+    }
+
+    @Test
     void publicTimelineRequestIsAllowedWithoutAuthentication() throws Exception {
         mockMvc.perform(get("/api/v1/timeline-events"))
                 .andExpect(status().isOk());

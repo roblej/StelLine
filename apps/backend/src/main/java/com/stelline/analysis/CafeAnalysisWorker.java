@@ -22,6 +22,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import com.stelline.monitoring.StelLinePipelineMetrics;
 import com.stelline.naver.config.NaverCafeBoardProperties;
 import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.naver.exception.NaverSessionExpiredException;
@@ -84,6 +85,7 @@ public class CafeAnalysisWorker {
     private final Cafe productionCafe;
     private final URI llmUrl;
     private final String model;
+    private final StelLinePipelineMetrics metrics;
 
     public CafeAnalysisWorker(
             JdbcTemplate jdbc,
@@ -96,7 +98,8 @@ public class CafeAnalysisWorker {
             @Value("${stelline.analysis.cafe-id}") long testId,
             @Value("${stelline.analysis.production-cafe-name}") String productionName,
             @Value("${stelline.analysis.llm-url}") URI llmUrl,
-            @Value("${stelline.analysis.model}") String model
+            @Value("${stelline.analysis.model}") String model,
+            StelLinePipelineMetrics metrics
     ) {
         this.jdbc = jdbc;
         this.board = board;
@@ -112,6 +115,7 @@ public class CafeAnalysisWorker {
                 productionBoard.cafeId(), productionBoard.noticeMenuId(), productionName.strip(), false);
         this.llmUrl = llmUrl;
         this.model = model;
+        this.metrics = metrics;
         this.llm = client(Duration.ofMinutes(4));
     }
 
@@ -119,16 +123,16 @@ public class CafeAnalysisWorker {
         return route(notificationTitle) != null;
     }
 
-    public void enqueue(String hash, String title, String author, long postedAt, String notificationTitle) {
+    public boolean enqueue(String hash, String title, String author, long postedAt, String notificationTitle) {
         var cafe = route(notificationTitle);
         if (cafe == null) {
             throw new IllegalArgumentException("Cafe name is not configured for analysis");
         }
-        jdbc.update("""
+        return jdbc.update("""
                 INSERT INTO cafe_analysis_job
                     (payload_hash, article_title, author_name, notification_posted_at, source_cafe_id)
                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (payload_hash) DO NOTHING
-                """, hash.toLowerCase(java.util.Locale.ROOT), title, author, postedAt, cafe.id());
+                """, hash.toLowerCase(java.util.Locale.ROOT), title, author, postedAt, cafe.id()) > 0;
     }
 
     private Cafe route(String name) {
@@ -154,18 +158,31 @@ public class CafeAnalysisWorker {
                 """, (row, index) -> new Job(row.getString(1), row.getString(2),
                         row.getString(3), row.getLong(4), row.getLong(5), row.getObject(6, Long.class)),
                 OffsetDateTime.now().plusMinutes(10), testCafe.id()).stream().findFirst().ifPresent(this::process);
+        metrics.updatePendingJobs(countPendingJobs());
     }
 
-    private void process(Job job) {
+    private long countPendingJobs() {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM cafe_analysis_job
+                WHERE completed_at IS NULL AND notification_posted_at > 0
+                AND (source_cafe_id IS NOT NULL OR author_name IS NOT NULL)
+                """, Long.class);
+        return count == null ? 0L : count;
+    }
+
+    void process(Job job) {
         try {
             Cafe cafe = job.cafeId() == testCafe.id() ? testCafe : productionCafe;
             if (cafe.id() != job.cafeId()) {
                 throw new IllegalStateException("Queued cafe is no longer configured");
             }
             analyze(job, cafe);
+            metrics.recordJobSuccess();
         } catch (NaverSessionExpiredException ex) {
+            metrics.recordJobSessionExpired();
             log.error("Naver browser login session expired while processing cafe analysis job {} (cafeId={}). Re-login the dedicated Chromium profile.", job.hash(), job.cafeId());
         } catch (RuntimeException ex) {
+            metrics.recordJobError();
             log.warn("Cafe analysis job {} will retry ({})", job.hash(), ex.getClass().getSimpleName());
         }
     }
@@ -179,11 +196,19 @@ public class CafeAnalysisWorker {
                 .orElseThrow(() -> new IllegalStateException("Full cafe article body is unavailable"));
         String source = "Title: " + match.title() + "\nPublished: " + match.publishedAt()
                 + "\n\n" + detail.body();
-        String response = llm.post().uri(llmUrl).contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("model", model, "stream", false, "format", "json", "messages", new Object[] {
-                        Map.of("role", "system", "content", INSTRUCTIONS),
-                        Map.of("role", "user", "content", source)
-                })).retrieve().body(String.class);
+        String response;
+        var sample = metrics.startLlmRequest();
+        boolean llmSucceeded = false;
+        try {
+            response = llm.post().uri(llmUrl).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("model", model, "stream", false, "format", "json", "messages", new Object[] {
+                            Map.of("role", "system", "content", INSTRUCTIONS),
+                            Map.of("role", "user", "content", source)
+                    })).retrieve().body(String.class);
+            llmSucceeded = true;
+        } finally {
+            metrics.finishLlmRequest(sample, llmSucceeded);
+        }
         JsonNode output = mapper.readTree(mapper.readTree(response).at("/message/content").asText());
         if (!output.path("events").isArray()) {
             throw new IllegalStateException("LLM result does not contain an events array");
@@ -268,6 +293,6 @@ public class CafeAnalysisWorker {
     private record Cafe(long id, long menu, String name, boolean test) {
     }
 
-    private record Job(String hash, String title, String author, long postedAt, long cafeId, Long articleId) {
+    record Job(String hash, String title, String author, long postedAt, long cafeId, Long articleId) {
     }
 }

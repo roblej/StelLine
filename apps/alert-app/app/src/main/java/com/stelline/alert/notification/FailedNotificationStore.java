@@ -69,6 +69,10 @@ public final class FailedNotificationStore {
         }
     }
 
+    public static int count(Context context) {
+        return readAll(context).size();
+    }
+
     public static void removeAll(Context context) {
         synchronized (FILE_LOCK) {
             File file = new File(context.getFilesDir(), FILE_NAME);

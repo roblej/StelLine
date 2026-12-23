@@ -2,22 +2,29 @@ package com.stelline.analysis;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.stelline.monitoring.StelLinePipelineMetrics;
 import com.stelline.naver.config.NaverCafeBoardProperties;
 import com.stelline.naver.dto.CafeNoticeArticle;
+import com.stelline.naver.exception.NaverSessionExpiredException;
 import com.stelline.naver.service.NaverCafeArticleDetailService;
 import com.stelline.naver.service.NaverCafeNoticeBoardService;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import tools.jackson.databind.json.JsonMapper;
 
 class CafeAnalysisWorkerTest {
@@ -27,25 +34,76 @@ class CafeAnalysisWorkerTest {
     private static final Instant PUBLISHED_AT = Instant.parse("2026-07-26T07:55:00Z");
     private static final long POSTED_AT = Instant.parse("2026-07-26T08:00:00Z").toEpochMilli();
 
+    private static final long TEST_CAFE_ID = 99999999L;
+
     private NaverCafeNoticeBoardService board;
+    private NaverCafeArticleDetailService details;
+    private CafeAnalysisPersistence persistence;
+    private JdbcTemplate jdbc;
+    private SimpleMeterRegistry registry;
+    private StelLinePipelineMetrics metrics;
     private CafeAnalysisWorker worker;
 
     @BeforeEach
     void setUp() {
         board = mock(NaverCafeNoticeBoardService.class);
+        details = mock(NaverCafeArticleDetailService.class);
+        persistence = mock(CafeAnalysisPersistence.class);
+        jdbc = mock(JdbcTemplate.class);
+        registry = new SimpleMeterRegistry();
+        metrics = new StelLinePipelineMetrics(registry);
         worker = new CafeAnalysisWorker(
-                mock(JdbcTemplate.class),
+                jdbc,
                 board,
-                mock(NaverCafeArticleDetailService.class),
-                mock(CafeAnalysisPersistence.class),
+                details,
+                persistence,
                 JsonMapper.builder().build(),
                 new NaverCafeBoardProperties("https://apis.naver.com", CAFE_ID, MENU_ID, 20, 2),
                 "test-cafe",
-                99999999L,
+                TEST_CAFE_ID,
                 "production-cafe",
                 URI.create("http://localhost:11434/api/chat"),
-                "test-model"
+                "test-model",
+                metrics
         );
+    }
+
+    @Test
+    void enqueueReturnsTrueForNewJobAndFalseForDuplicate() {
+        when(jdbc.update(anyString(), any(), any(), any(), any(), any()))
+                .thenReturn(1, 0);
+
+        boolean first = worker.enqueue("a".repeat(64), "일정", "작성자", POSTED_AT, "test-cafe");
+        boolean duplicate = worker.enqueue("a".repeat(64), "일정", "작성자", POSTED_AT, "test-cafe");
+
+        assertThat(first).isTrue();
+        assertThat(duplicate).isFalse();
+    }
+
+    @Test
+    void recordsJobErrorMetricOnRuntimeFailure() {
+        var job = new CafeAnalysisWorker.Job("b".repeat(64), "제목", "작성자", POSTED_AT,
+                TEST_CAFE_ID, null);
+        when(board.fetchPage(TEST_CAFE_ID, 0L, 1)).thenReturn(List.of());
+
+        worker.process(job);
+
+        assertThat(registry.get("stelline.analysis.jobs.processed")
+                .tag("outcome", "error").counter().count()).isOne();
+    }
+
+    @Test
+    void recordsSessionExpiredMetricWhenBrowserSessionExpires() {
+        var job = new CafeAnalysisWorker.Job("c".repeat(64), "제목", "작성자", POSTED_AT,
+                TEST_CAFE_ID, 101L);
+        var article = new CafeNoticeArticle(101L, "제목", null, "작성자",
+                PUBLISHED_AT, "https://cafe.naver.com/f-e/cafes/" + TEST_CAFE_ID + "/articles/101");
+        when(details.fetch(TEST_CAFE_ID, 101L)).thenThrow(new NaverSessionExpiredException("expired"));
+
+        worker.process(job);
+
+        assertThat(registry.get("stelline.analysis.jobs.processed")
+                .tag("outcome", "session_expired").counter().count()).isOne();
     }
 
     @Test
