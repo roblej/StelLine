@@ -14,6 +14,13 @@ spring:
   flyway:
     enabled: true
 
+server:
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: lax
+
 management:
   endpoints:
     web:
@@ -21,6 +28,8 @@ management:
         include: health
 
 stelline:
+  admin:
+    password-hash: ${ADMIN_PASSWORD_HASH:}
   naver:
     client-id: ${NAVER_CLIENT_ID:}
     client-secret: ${NAVER_CLIENT_SECRET:}

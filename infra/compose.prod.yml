@@ -24,6 +24,7 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/stelline
       DB_USERNAME: stelline
       DB_PASSWORD: ${DB_PASSWORD}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
       NAVER_CLIENT_ID: ${NAVER_CLIENT_ID}
       NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET}
       NAVER_TARGET_CAFE_URL: ${NAVER_TARGET_CAFE_URL}

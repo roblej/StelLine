@@ -13,6 +13,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -31,6 +32,7 @@ import com.stelline.notice.service.CafeArticleDraftService;
 import com.stelline.timeline.domain.TimelineEventStatus;
 
 @WebMvcTest(NaverCafeNotificationController.class)
+@AutoConfigureMockMvc(addFilters = false)
 @Import(NaverCafeNotificationTitleExtractor.class)
 class NaverCafeNotificationControllerTest {
 

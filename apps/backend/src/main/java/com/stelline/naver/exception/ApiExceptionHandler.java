@@ -4,6 +4,7 @@ import java.net.URI;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -106,6 +107,15 @@ public class ApiExceptionHandler {
                 exception.getMessage(),
                 "invalid-timeline-event-period"
         );
+    }
+    @ExceptionHandler(BadCredentialsException.class)
+    ProblemDetail handleBadCredentials(BadCredentialsException exception) {
+            return problem(
+                    HttpStatus.UNAUTHORIZED,
+                    "Admin authentication failed",
+                    exception.getMessage(),
+                    "admin-authentication-failed"
+            );
     }
 
     private ProblemDetail problem(
