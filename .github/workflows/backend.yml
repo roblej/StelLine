@@ -45,7 +45,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/roblej/stelline-be
+      IMAGE: ghcr.io/roblej/stelline/backend
     steps:
       - uses: actions/checkout@v4
 

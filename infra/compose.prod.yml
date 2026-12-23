@@ -18,7 +18,7 @@ services:
       retries: 20
 
   backend:
-    image: ghcr.io/roblej/stelline-be:${BE_IMAGE_TAG:-latest}
+    image: ghcr.io/roblej/stelline/backend:${BE_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/stelline
@@ -56,7 +56,7 @@ services:
       - stelline-ollama:/root/.ollama
 
   frontend:
-    image: ghcr.io/roblej/stelline-fe:${FE_IMAGE_TAG:-latest}
+    image: ghcr.io/roblej/stelline/web:${FE_IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       backend:
