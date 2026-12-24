@@ -32,6 +32,7 @@ public final class NotificationPayloadFactory {
         String subText = readText(extras, Notification.EXTRA_SUB_TEXT);
         String infoText = readText(extras, Notification.EXTRA_INFO_TEXT);
         List<String> textLines = readTextLines(extras);
+        long postedAtEpochMillis = statusBarNotification.getPostTime();
 
         JSONObject payload = new JSONObject();
         payload.put("schemaVersion", PAYLOAD_SCHEMA_VERSION);
@@ -39,7 +40,7 @@ public final class NotificationPayloadFactory {
         payload.put("notificationKey", statusBarNotification.getKey());
         putNullable(payload, "tag", statusBarNotification.getTag());
         payload.put("notificationId", statusBarNotification.getId());
-        payload.put("postedAtEpochMillis", statusBarNotification.getPostTime());
+        payload.put("postedAtEpochMillis", postedAtEpochMillis);
         payload.put("receivedAtEpochMillis", System.currentTimeMillis());
         putNullable(payload, "channelId", notification.getChannelId());
         putNullable(payload, "category", notification.category);
@@ -53,14 +54,33 @@ public final class NotificationPayloadFactory {
         payload.put("subText", subText);
         payload.put("infoText", infoText);
         payload.put("textLines", new JSONArray(textLines));
-        payload.put("payloadHash", sha256(String.join("\n",
+        payload.put("payloadHash", computePayloadHash(
                 statusBarNotification.getPackageName(),
+                postedAtEpochMillis,
+                title,
+                text,
+                bigText,
+                textLines
+        ));
+        return payload;
+    }
+
+    static String computePayloadHash(
+            String packageName,
+            long postedAtEpochMillis,
+            String title,
+            String text,
+            String bigText,
+            List<String> textLines
+    ) {
+        return sha256(String.join("\n",
+                packageName,
+                String.valueOf(postedAtEpochMillis),
                 title,
                 text,
                 bigText,
                 String.join("\n", textLines)
-        )));
-        return payload;
+        ));
     }
 
     public static String searchableText(StatusBarNotification statusBarNotification) {

@@ -101,7 +101,7 @@ POST {서버 주소}/api/v1/notifications/naver-cafe
 - `subText`
 - `infoText`
 - `textLines`
-- `payloadHash`
+- `payloadHash` (`sourcePackage`, `postedAtEpochMillis`, `title`, `text`, `bigText`, `textLines`를 SHA-256으로 해시)
 
 `hasContentIntent=true`는 알림을 눌렀을 때 열 동작이 있다는 뜻일 뿐, 원문 URL을 확보했다는 뜻은 아니다.
 
