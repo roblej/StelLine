@@ -1,65 +1,124 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { getPublished } from './api';
 import { formatDate } from '../shared/format';
 import type { Category, TimelineEvent } from '../shared/types';
 import { categoryLabels } from '../shared/types';
 
 const MINIMUM_DAYS = 90;
+const DAY_WIDTH = 58;
 const DAY = 86_400_000;
 
 const categoryClass: Record<Category, string> = {
   GOODS_SALE: 'goods', OFFLINE_EVENT: 'offline', MUSIC_RELEASE: 'music', TICKET: 'ticket', APPLICATION: 'application',
   ONLINE_EVENT: 'online', BROADCAST: 'broadcast', COLLABORATION: 'collaboration', ANNOUNCEMENT: 'announcement', OTHER: 'other'
 };
+const categoryOrder = Object.keys(categoryLabels) as Category[];
+const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
+const timeFormatter = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false });
+const seoulDayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
-function midnight(value: Date) { const result = new Date(value); result.setHours(0, 0, 0, 0); return result; }
-function addDays(value: Date, days: number) { const result = new Date(value); result.setDate(result.getDate() + days); return result; }
-function dayDistance(from: Date, to: Date) { return Math.round((midnight(to).getTime() - midnight(from).getTime()) / DAY); }
-function eventStart(event: TimelineEvent) { return event.startsAt ? midnight(new Date(event.startsAt)) : null; }
-function eventEnd(event: TimelineEvent) { return event.endsAt ? midnight(new Date(event.endsAt)) : eventStart(event); }
-function isSingleDay(event: TimelineEvent) { return eventStart(event)!.getTime() === eventEnd(event)!.getTime(); }
-function visualEnd(event: TimelineEvent) {
-  const end = eventEnd(event)!;
-  if (!isSingleDay(event)) return end;
-  const labelDays = Math.max(1, Math.ceil((event.displayTitle.length * 8 + 34) / 52));
-  return addDays(end, labelDays - 1);
+type HoverRange = { start: number; end: number };
+type PlacedEvent = {
+  event: TimelineEvent;
+  className: string;
+  label: string;
+  startIdx: number;
+  endIdx: number;
+  spanDays: number;
+  meta: string;
+  tailed: boolean;
+  visualEnd: number;
+};
+type DragState = { pointerId: number; startX: number; startScroll: number; moved: boolean; captured: boolean };
+
+function seoulDayKey(value: Date | string) {
+  const date = typeof value === 'string' ? new Date(value) : value;
+  return Number.isNaN(date.getTime()) ? '' : seoulDayFormatter.format(date);
 }
+function seoulDay(value: Date | string) {
+  const [year, month, day] = seoulDayKey(value).split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+function todaySeoul() { return seoulDay(new Date()); }
+function addDays(value: Date, days: number) { const result = new Date(value); result.setUTCDate(result.getUTCDate() + days); return result; }
+function dayDistance(from: Date, to: Date) { return Math.round((seoulDay(to).getTime() - seoulDay(from).getTime()) / DAY); }
+function eventStart(event: TimelineEvent) { return event.startsAt ? seoulDay(event.startsAt) : null; }
+function eventEnd(event: TimelineEvent) { return event.endsAt ? seoulDay(event.endsAt) : eventStart(event); }
+function monthKey(day: Date) { return `${day.getUTCFullYear()}.${String(day.getUTCMonth() + 1).padStart(2, '0')}`; }
+
 function initialRange(events: TimelineEvent[]) {
   const dated = events.flatMap(event => [eventStart(event), eventEnd(event)]).filter((date): date is Date => date !== null).sort((a, b) => a.getTime() - b.getTime());
-  const today = midnight(new Date());
+  const today = todaySeoul();
   if (!dated.length) return { start: addDays(today, -45), days: MINIMUM_DAYS };
   const start = new Date(Math.min(addDays(dated[0], -21).getTime(), addDays(today, -45).getTime()));
   const end = new Date(Math.max(addDays(dated.at(-1)!, 21).getTime(), addDays(today, 45).getTime()));
   return { start, days: Math.max(MINIMUM_DAYS, dayDistance(start, end) + 1) };
 }
 
-function buildLanes(events: TimelineEvent[]) {
-  const lanes: { events: TimelineEvent[]; endsAt: Date }[] = [];
-  const ordered = [...events].sort((left, right) => eventStart(left)!.getTime() - eventStart(right)!.getTime());
-  for (const event of ordered) {
-    const start = eventStart(event)!;
-    const end = visualEnd(event);
-    const lane = lanes.find(candidate => candidate.endsAt < start);
-    if (lane) {
-      lane.events.push(event);
-      lane.endsAt = end;
-    } else {
-      lanes.push({ events: [event], endsAt: end });
-    }
+function ddayLabel(startIdx: number, endIdx: number, todayIdx: number) {
+  if (todayIdx >= startIdx && todayIdx <= endIdx) {
+    const left = endIdx - todayIdx;
+    return left === 0 ? '오늘' : `진행중 · D-${left}`;
   }
-  return lanes.map(lane => lane.events);
+  if (todayIdx < startIdx) return `D-${startIdx - todayIdx}`;
+  return '종료';
+}
+
+function estimateContentPx(label: string, title: string, meta: string) {
+  return (label.length * 11 + 26) + (title.length * 12.6) + (meta.length * 7.5 + 24) + 34;
+}
+
+function placeEvents(events: TimelineEvent[], viewStart: Date, dayCount: number, todayIdx: number): PlacedEvent[] {
+  return events.flatMap(event => {
+    const rawStart = eventStart(event);
+    const rawEnd = eventEnd(event);
+    if (!rawStart || !rawEnd) return [];
+    const startIdx = Math.max(0, dayDistance(viewStart, rawStart));
+    const endIdx = Math.min(dayCount - 1, dayDistance(viewStart, rawEnd));
+    if (endIdx < startIdx) return [];
+    const spanDays = endIdx - startIdx + 1;
+    const category = event.category ?? 'OTHER';
+    const label = event.category ? categoryLabels[event.category] : '미분류';
+    const meta = spanDays === 1 && !event.allDay && event.startsAt
+      ? timeFormatter.format(new Date(event.startsAt))
+      : ddayLabel(startIdx, endIdx, todayIdx);
+    const tailed = estimateContentPx(label, event.displayTitle, meta) > spanDays * DAY_WIDTH - 12;
+    let visualEnd = endIdx;
+    if (tailed) {
+      const catPx = spanDays === 1 ? label.length * 11 + 28 : 0;
+      const tailPx = catPx + event.displayTitle.length * 12.6 + meta.length * 7.5 + 32 + 28;
+      const totalPx = spanDays * DAY_WIDTH + tailPx;
+      visualEnd = startIdx + Math.max(spanDays, Math.ceil(totalPx / DAY_WIDTH)) - 1;
+    }
+    return [{ event, className: categoryClass[category], label, startIdx, endIdx, spanDays, meta, tailed, visualEnd }];
+  });
+}
+
+function buildLanes(items: PlacedEvent[]) {
+  const ordered = [...items].sort((left, right) => left.startIdx - right.startIdx || right.visualEnd - left.visualEnd);
+  const lanes: PlacedEvent[][] = [];
+  for (const item of ordered) {
+    const lane = lanes.find(candidate => candidate[candidate.length - 1].visualEnd < item.startIdx);
+    if (lane) lane.push(item);
+    else lanes.push([item]);
+  }
+  return lanes;
 }
 
 export default function TimelineHome() {
   const [events, setEvents] = useState<TimelineEvent[]>([]);
-  const [range, setRange] = useState(() => ({ start: addDays(midnight(new Date()), -45), days: MINIMUM_DAYS }));
+  const [range, setRange] = useState(() => ({ start: addDays(todaySeoul(), -45), days: MINIMUM_DAYS }));
+  const [todayDate, setTodayDate] = useState<Date>(() => todaySeoul());
   const [selected, setSelected] = useState<TimelineEvent | null>(null);
+  const [activeCategory, setActiveCategory] = useState<'ALL' | Category>('ALL');
+  const [hoveredRange, setHoveredRange] = useState<HoverRange | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ pointerId: number; startX: number; startScroll: number; moved: boolean } | null>(null);
+  const dragRef = useRef<DragState | null>(null);
   const suppressBarClickRef = useRef(false);
 
   useEffect(() => {
@@ -69,78 +128,133 @@ export default function TimelineHome() {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    let timeoutId = 0;
+    const scheduleNextMidnight = () => {
+      const now = Date.now();
+      const kstNow = new Date(now + KST_OFFSET_MS);
+      const nextMidnight = Date.UTC(kstNow.getUTCFullYear(), kstNow.getUTCMonth(), kstNow.getUTCDate() + 1) - KST_OFFSET_MS;
+      timeoutId = window.setTimeout(() => {
+        setTodayDate(todaySeoul());
+        scheduleNextMidnight();
+      }, Math.max(1000, nextMidnight - now + 500));
+    };
+    const refreshToday = () => setTodayDate(todaySeoul());
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') refreshToday(); };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', refreshToday);
+    scheduleNextMidnight();
+    return () => {
+      window.clearTimeout(timeoutId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', refreshToday);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setSelected(null); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selected]);
+
   const viewStart = range.start;
   const days = useMemo(() => Array.from({ length: range.days }, (_, index) => addDays(viewStart, index)), [range.days, viewStart]);
   const viewEnd = days.at(-1)!;
+  const todayIndex = useMemo(() => dayDistance(viewStart, todayDate), [viewStart, todayDate]);
+  const safeTodayIndex = Math.max(0, Math.min(range.days - 1, todayIndex));
 
-  useEffect(() => {
-    if (loading || !scrollRef.current) return;
-    const todayIndex = dayDistance(viewStart, new Date());
-    if (todayIndex < 0 || todayIndex >= range.days) return;
-    const scroll = scrollRef.current;
-    requestAnimationFrame(() => {
-      const dayCell = scroll.querySelector<HTMLElement>('.gantt-day-header > div');
-      const dayWidth = dayCell?.getBoundingClientRect().width ?? 52;
-      scroll.scrollLeft = Math.max(0, (todayIndex + 0.5) * dayWidth - scroll.clientWidth / 2);
-    });
-  }, [loading, range.days, viewStart]);
+  const monthGroups = useMemo(() => {
+    const groups: { key: string; label: string; count: number }[] = [];
+    for (const day of days) {
+      const key = monthKey(day);
+      const last = groups.at(-1);
+      if (last && last.key === key) last.count++;
+      else groups.push({ key, label: key, count: 1 });
+    }
+    return groups;
+  }, [days]);
+
+  const presentCategories = useMemo(() => categoryOrder.filter(category => events.some(event => event.category === category)), [events]);
 
   const displayed = useMemo(() => events.filter(event => {
-    const start = eventStart(event); const end = eventEnd(event);
-    return start && end && start <= viewEnd && end >= viewStart;
+    const start = eventStart(event);
+    const end = eventEnd(event);
+    return Boolean(start && end && start <= viewEnd && end >= viewStart);
   }), [events, viewStart, viewEnd]);
-  const lanes = useMemo(() => buildLanes(displayed), [displayed]);
+
+  const filtered = useMemo(() => activeCategory === 'ALL' ? displayed : displayed.filter(event => event.category === activeCategory), [displayed, activeCategory]);
+  const placed = useMemo(() => placeEvents(filtered, viewStart, range.days, todayIndex), [filtered, viewStart, range.days, todayIndex]);
+  const lanes = useMemo(() => buildLanes(placed), [placed]);
+
+  const scrollToToday = useCallback((smooth = true) => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    const target = Math.max(0, safeTodayIndex * DAY_WIDTH - scroll.clientWidth * 0.22);
+    scroll.scrollTo({ left: target, behavior: smooth ? 'smooth' : 'auto' });
+  }, [safeTodayIndex]);
 
   useEffect(() => {
+    if (loading || error || !scrollRef.current) return;
     const scroll = scrollRef.current;
-    if (loading || !scroll) return;
+    const frame = requestAnimationFrame(() => scrollToToday(false));
+    return () => cancelAnimationFrame(frame);
+  }, [loading, error, range.days, viewStart, scrollToToday]);
 
-    scroll.querySelectorAll<HTMLElement>('.gantt-bar:not(.single-day)').forEach(bar => {
-      bar.style.setProperty('--bar-start', `${bar.offsetLeft}px`);
-      bar.style.setProperty('--label-max-offset', `${Math.max(0, bar.clientWidth - 26)}px`);
-    });
-    const updateScrollPosition = () => {
-      scroll.style.setProperty('--timeline-scroll-left', `${scroll.scrollLeft}px`);
-    };
-
-    updateScrollPosition();
-    scroll.addEventListener('scroll', updateScrollPosition, { passive: true });
-    return () => {
-      scroll.removeEventListener('scroll', updateScrollPosition);
-    };
-  }, [loading, range.days, viewStart, displayed.length]);
-
-  const monthMarkers = days.map((day, index) => index === 0 || day.getDate() === 1 ? { day, index } : null).filter((item): item is { day: Date; index: number } => item !== null);
-  const months = new Intl.DateTimeFormat('ko-KR', { month: 'long' });
-  const weekdays = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' });
-
-  const barStyle = (event: TimelineEvent) => {
-    const rawStart = eventStart(event)!; const rawEnd = eventEnd(event)!;
-    const start = Math.max(0, dayDistance(viewStart, rawStart));
-    const end = Math.min(range.days - 1, dayDistance(viewStart, rawEnd));
-    return { gridColumn: `${start + 1} / ${Math.max(start + 2, end + 2)}` };
-  };
-
-  const startDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('a')) return;
+  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('a')) return;
     const element = event.currentTarget;
-    element.setPointerCapture(event.pointerId);
-    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScroll: element.scrollLeft, moved: false };
+    const onEventButton = Boolean(target.closest('.event-bar, .tailed-event'));
+    let captured = false;
+    if (!onEventButton) {
+      try {
+        element.setPointerCapture(event.pointerId);
+        captured = true;
+      } catch {
+        captured = false;
+      }
+    }
+    dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScroll: element.scrollLeft, moved: false, captured };
   };
-  const drag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return;
-    const distance = event.clientX - dragRef.current.startX;
-    if (Math.abs(distance) > 6) {
-      dragRef.current.moved = true;
+
+  const drag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const distance = event.clientX - state.startX;
+    if (!state.moved && Math.abs(distance) > 6) {
+      state.moved = true;
       event.currentTarget.classList.add('is-dragging');
+      if (!state.captured) {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          state.captured = true;
+        } catch {
+          state.captured = false;
+        }
+      }
     }
-    if (dragRef.current.moved) {
-      event.currentTarget.scrollLeft = dragRef.current.startScroll - distance;
+    if (state.moved) {
+      event.preventDefault();
+      event.currentTarget.scrollLeft = state.startScroll - distance;
     }
   };
-  const stopDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) return;
-    suppressBarClickRef.current = dragRef.current.moved;
+
+  const stopDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    if (state.captured) {
+      try {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture can already be released by the browser.
+      }
+    }
+    suppressBarClickRef.current = state.moved;
+    if (state.moved) {
+      window.setTimeout(() => { suppressBarClickRef.current = false; }, 60);
+    }
     dragRef.current = null;
     event.currentTarget.classList.remove('is-dragging');
   };
@@ -153,28 +267,206 @@ export default function TimelineHome() {
     setSelected(event);
   };
 
-  return <main className="gantt-page">
-    <header className="gantt-topbar"><a className="wordmark" href="/">STEL<span>·</span>LINE</a><div className="gantt-nav"><a className="active" href="#timeline">Timeline</a></div></header>
-    <section className="gantt-hero"><div><p className="eyebrow">STELLIVE FAN TIMELINE <i /></p><h1>Timeline</h1><p>공식 공지를 바탕으로 정리한 스텔라이브의 기간성 일정입니다.</p></div><p className="drag-hint">↔ 날짜 축을 좌우로 드래그해 탐색하세요</p></section>
-    <section className="gantt-section" id="timeline">
-      {loading && <div className="empty-state gantt-empty">별빛을 날짜 축에 배치하는 중이에요…</div>}
-      {error && <div className="empty-state error gantt-empty">{error}</div>}
-      {!loading && !error && <div ref={scrollRef} className="gantt-scroll" onPointerDown={startDrag} onPointerMove={drag} onPointerUp={stopDrag} onPointerCancel={stopDrag}><div className="gantt-board" style={{ '--days': range.days, minWidth: `${range.days * 52}px` } as React.CSSProperties}>
-        <div className="gantt-months">{monthMarkers.map((marker, index) => <span key={marker.index} style={{ gridColumn: `${marker.index + 1} / ${(monthMarkers[index + 1]?.index ?? range.days) + 1}` }}>{months.format(marker.day)}</span>)}</div>
-        <div className="gantt-day-header">{days.map(day => <div key={day.toISOString()} className={`${day.getDay() === 0 ? 'sunday' : day.getDay() === 6 ? 'saturday' : ''} ${dayDistance(day, new Date()) === 0 ? 'is-today' : ''}`}><span>{weekdays.format(day)}</span><strong>{day.getDate()}</strong></div>)}</div>
-        <div className="gantt-lanes">
-          {displayed.length === 0 && <div className="gantt-no-events">이 기간에는 게시된 일정이 없어요.</div>}
-          {lanes.map((lane, index) => <div className="gantt-row" key={`lane-${index}`}>
-            <div className="gantt-track">
-              {days.map((day, index) => <span key={day.toISOString()} style={{ gridColumnStart: index + 1 }} className={`gantt-gridline ${dayDistance(day, new Date()) === 0 ? 'is-today' : ''}`} />)}
-              {lane.map(event => <button key={event.id} className={`gantt-bar ${isSingleDay(event) ? 'single-day' : ''} ${event.category ? categoryClass[event.category] : 'other'}`} style={barStyle(event)} onClick={() => openEvent(event)} title={event.displayTitle} aria-label={event.displayTitle}><span>{event.displayTitle}</span></button>)}
-            </div>
-          </div>)}
+  const selectCategory = (category: 'ALL' | Category) => {
+    setActiveCategory(category);
+    setHoveredRange(null);
+  };
+
+  const hoverRange = (item: PlacedEvent) => setHoveredRange({ start: item.startIdx, end: item.endIdx });
+  const clearHover = () => setHoveredRange(null);
+
+  const selectedStart = selected ? eventStart(selected) : null;
+  const selectedEnd = selected ? eventEnd(selected) : null;
+  const selectedSpan = selected && selectedStart && selectedEnd ? Math.max(1, dayDistance(selectedStart, selectedEnd) + 1) : 1;
+  const selectedClass = selected ? categoryClass[selected.category ?? 'OTHER'] : 'other';
+  const selectedLabel = selected?.category ? categoryLabels[selected.category] : '미분류';
+  const selectedDate = selected
+    ? (() => {
+        const startLabel = formatDate(selected.startsAt, selected.allDay);
+        if (!selected.startsAt || !selected.endsAt) return startLabel;
+        const sameDate = selected.allDay
+          ? seoulDayKey(selected.startsAt) === seoulDayKey(selected.endsAt)
+          : selected.startsAt === selected.endsAt;
+        return sameDate ? startLabel : `${startLabel} – ${formatDate(selected.endsAt, selected.allDay)}`;
+      })()
+    : '';
+
+  return <>
+    <svg className="constellation-bg" viewBox="0 0 1440 900" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <path d="M120 140 L260 190 L380 120 L510 185" stroke="#8b9cf0" strokeOpacity="0.32" strokeWidth="1" strokeDasharray="3 4" />
+      <path d="M1040 95 L1180 160 L1320 110 L1385 210" stroke="#9d8df2" strokeOpacity="0.34" strokeWidth="1" strokeDasharray="3 4" />
+      <circle cx="120" cy="140" r="3" fill="#7c66ff" fillOpacity="0.45" />
+      <circle cx="260" cy="190" r="2.5" fill="#4f7cff" fillOpacity="0.45" />
+      <circle cx="380" cy="120" r="4" fill="#38bdf8" fillOpacity="0.45" />
+      <circle cx="1040" cy="95" r="2.5" fill="#7c66ff" fillOpacity="0.45" />
+      <circle cx="1180" cy="160" r="4" fill="#4f7cff" fillOpacity="0.42" />
+      <circle cx="1320" cy="110" r="2.5" fill="#38bdf8" fillOpacity="0.48" />
+    </svg>
+
+    <main className="gantt-page">
+      <header className="topbar">
+        <a className="wordmark" href="/">STEL<span className="wordmark-star">✦</span>LINE</a>
+        <div className="nav-right">
+          <span className="nav-pill">Timeline</span>
         </div>
-      </div></div>}
-      <p className="gantt-guide">막대를 누르면 일정 상세와 원문 링크를 확인할 수 있습니다. · 시간대 Asia/Seoul</p>
-    </section>
-    {selected && <div className="timeline-detail-backdrop" onMouseDown={event => event.target === event.currentTarget && setSelected(null)}><aside className="timeline-detail"><button className="close-button" onClick={() => setSelected(null)}>×</button><span className={`category-pill ${selected.category ? categoryClass[selected.category] : 'other'}`}>{selected.category ? categoryLabels[selected.category] : '미분류'}</span><h2>{selected.displayTitle}</h2><p className="detail-date">{formatDate(selected.startsAt, selected.allDay)} {selected.endsAt && `– ${formatDate(selected.endsAt, selected.allDay)}`}</p>{selected.description && <p className="detail-description">{selected.description}</p>}<dl>{selected.location && <><dt>장소</dt><dd>{selected.location}</dd></>}{selected.salesChannel && <><dt>판매처</dt><dd>{selected.salesChannel}</dd></>}</dl><a className="source-button" href={selected.sourceUrl} target="_blank" rel="noreferrer">네이버 카페 원문 보기 ↗</a><p className="fan-notice">비공식 팬 타임라인입니다. 세부 사항은 원문 공지를 확인해 주세요.</p></aside></div>}
-    <footer><span>STEL<span className="purple-text">·</span>LINE</span><span>made for the starlight</span></footer>
-  </main>;
+      </header>
+
+      <section className="hero">
+        <div className="hero-copy">
+          <p className="eyebrow"><span className="eyebrow-dot" />STELLIVE FAN TIMELINE · CELESTIAL DAYLIGHT</p>
+          <h1>스텔라이브 타임라인</h1>
+          <p className="hero-sub">
+            <strong>단 하나의 규칙</strong>으로 정리했습니다: 실제 기간은 <strong>파스텔 막대</strong>로 표시하고,
+            제목이 막대보다 길면 하루짜리든 짧은 기간이든 모두 <strong>오른쪽 유리 꼬리표</strong>로 이어서 잘림 없이 보여줍니다.
+          </p>
+        </div>
+        <div className="hero-meta">
+          <div className="legend-pill">
+            <span className="legend-item"><span className="legend-bar" />기간 안에 제목 포함</span>
+            <span className="legend-item"><span className="legend-tail"><span className="legend-tail-a" /><span className="legend-tail-b" /></span>실제 기간 + 유리 꼬리표</span>
+          </div>
+          <button className="today-btn" type="button" onClick={() => scrollToToday(true)}>✦ 오늘로 이동</button>
+        </div>
+      </section>
+
+      <section className="toolbar">
+        <div className="chip-group" role="group" aria-label="카테고리 필터">
+          <button type="button" className={`chip all${activeCategory === 'ALL' ? ' active' : ''}`} aria-pressed={activeCategory === 'ALL'} onClick={() => selectCategory('ALL')}>
+            <span className="chip-dot" />전체
+          </button>
+          {presentCategories.map(category => (
+            <button key={category} type="button" className={`chip ${categoryClass[category]}${activeCategory === category ? ' active' : ''}`} aria-pressed={activeCategory === category} onClick={() => selectCategory(category)}>
+              <span className="chip-dot" />{categoryLabels[category]}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <div className="board-wrap">
+        {loading && <div className="empty-state">별빛을 날짜 축에 배치하는 중이에요…</div>}
+        {!loading && error && <div className="empty-state error">{error}</div>}
+        {!loading && !error && (
+          <div className="gantt-card">
+            <div ref={scrollRef} className="gantt-scroller" onPointerDown={startDrag} onPointerMove={drag} onPointerUp={stopDrag} onPointerCancel={stopDrag}>
+              <div className="gantt-canvas" style={{ width: range.days * DAY_WIDTH }}>
+                <div className="month-row">
+                  {monthGroups.map(group => (
+                    <div className="month-cell" key={group.key} style={{ width: group.count * DAY_WIDTH }}>{group.label}</div>
+                  ))}
+                </div>
+                <div className="day-row">
+                  {days.map((day, index) => {
+                    const dow = day.getUTCDay();
+                    const isToday = index === todayIndex;
+                    const highlighted = Boolean(hoveredRange && index >= hoveredRange.start && index <= hoveredRange.end);
+                    return (
+                      <div key={day.toISOString()} className={`day-cell${dow === 0 ? ' sun' : ''}${dow === 6 ? ' sat' : ''}${isToday ? ' today' : ''}${highlighted ? ' col-highlight' : ''}`}>
+                        <span className="day-dow">{weekdays[dow]}</span>
+                        <span className="day-num">{day.getUTCDate()}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="lanes-area">
+                  <div className="grid-cols" aria-hidden="true">
+                    {days.map((day, index) => {
+                      const dow = day.getUTCDay();
+                      const isToday = index === todayIndex;
+                      const highlighted = Boolean(hoveredRange && index >= hoveredRange.start && index <= hoveredRange.end);
+                      return (
+                        <span key={day.toISOString()} className={`grid-col${dow === 0 || dow === 6 ? ' weekend' : ''}${isToday ? ' today-col' : ''}${highlighted ? ' col-highlight' : ''}`} />
+                      );
+                    })}
+                  </div>
+                  {todayIndex >= 0 && todayIndex < range.days && (
+                    <div className="today-line" style={{ left: todayIndex * DAY_WIDTH + DAY_WIDTH / 2 }}><span className="today-tag">오늘</span></div>
+                  )}
+                  {lanes.length === 0 && <div className="gantt-no-events">이 기간에는 표시할 일정이 없어요.</div>}
+                  {lanes.map((lane, laneIndex) => (
+                    <div className="lane-row" key={`lane-${laneIndex}`}>
+                      {lane.map(item => {
+                        const { event, className, label, startIdx, endIdx, spanDays, meta, tailed } = item;
+                        const sizeStyle = tailed
+                          ? { left: startIdx * DAY_WIDTH + 6 }
+                          : { left: startIdx * DAY_WIDTH + 6, width: spanDays * DAY_WIDTH - 12 };
+                        const commonProps = {
+                          type: 'button' as const,
+                          className: `${tailed ? 'tailed-event' : 'event-bar'} ${className}${selected?.id === event.id ? ' selected' : ''}`,
+                          style: sizeStyle,
+                          title: event.displayTitle,
+                          'aria-label': `${label} ${event.displayTitle} ${meta}`,
+                          onMouseEnter: () => hoverRange(item),
+                          onMouseLeave: clearHover,
+                          onFocus: () => hoverRange(item),
+                          onBlur: clearHover,
+                          onClick: () => openEvent(event),
+                        };
+                        if (tailed) {
+                          return (
+                            <button key={event.id} {...commonProps}>
+                              <span className="tailed-span" style={{ width: spanDays * DAY_WIDTH - 6 }}>
+                                {spanDays === 1
+                                  ? <span className="tailed-star">✦</span>
+                                  : <><span className="bar-cat">{label}</span><span className="tailed-days">{spanDays}일</span></>}
+                              </span>
+                              <span className="tailed-glass">
+                                {spanDays === 1 && <span className="capsule-cat">{label}</span>}
+                                <span className="capsule-title">{event.displayTitle}</span>
+                                <span className="capsule-meta">{meta}</span>
+                              </span>
+                            </button>
+                          );
+                        }
+                        return (
+                          <button key={event.id} {...commonProps}>
+                            <span className="bar-sticky">
+                              <span className="bar-cat">{label}</span>
+                              <span className="bar-title">{event.displayTitle}</span>
+                            </span>
+                            <span className="bar-dday">{meta}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+        <p className="gantt-guide">막대를 누르면 일정 상세와 원문 링크를 확인할 수 있습니다. · 날짜 축을 좌우로 드래그해 탐색하세요 · 시간대 Asia/Seoul</p>
+      </div>
+
+      <footer className="footer">
+        <span>STEL·LINE</span>
+        <span>MADE FOR THE STARLIGHT</span>
+      </footer>
+    </main>
+
+    <div className={`drawer-backdrop${selected ? ' open' : ''}`} onClick={() => setSelected(null)} aria-hidden="true" />
+    <aside className={`drawer${selected ? ' open' : ''}`} aria-hidden={!selected} aria-label="일정 상세">
+      {selected && (
+        <>
+          <div className="drawer-head">
+            <div className="drawer-badges">
+              <span className={`drawer-pill ${selectedClass}`}>{selectedLabel}</span>
+              <span className="drawer-type-tag">{selectedSpan === 1 ? '✦ 1일 일정' : `${selectedSpan}일 기간 일정`}</span>
+            </div>
+            <button className="close-button" type="button" onClick={() => setSelected(null)} aria-label="닫기">×</button>
+          </div>
+          <h2 className="drawer-title">{selected.displayTitle}</h2>
+          <div className="drawer-date">{selectedDate}</div>
+          {selected.description && <p className="drawer-desc">{selected.description}</p>}
+          {(selected.location || selected.salesChannel) && (
+            <dl className="drawer-dl">
+              {selected.location && <><dt>장소</dt><dd>{selected.location}</dd></>}
+              {selected.salesChannel && <><dt>판매처</dt><dd>{selected.salesChannel}</dd></>}
+            </dl>
+          )}
+          <a className="drawer-cta" href={selected.sourceUrl} target="_blank" rel="noreferrer">네이버 카페 원문 보기 ↗</a>
+          <p className="drawer-disclaimer">비공식 팬 타임라인 · 정확한 안내는 원문 공지를 확인해 주세요.</p>
+        </>
+      )}
+    </aside>
+  </>;
 }

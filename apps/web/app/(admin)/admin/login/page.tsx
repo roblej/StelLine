@@ -50,7 +50,7 @@ export default function AdminLoginPage() {
   return (
     <main className="login-shell">
       <header className="admin-topbar">
-        <a className="wordmark" href="/">STEL<span>·</span>LINE</a>
+        <a className="wordmark" href="/">STEL<span className="wordmark-star">✦</span>LINE</a>
         <div><span className="admin-label">CURATION DESK</span><a href="/" className="back-link">사이트 보기 ↗</a></div>
       </header>
       <section className="login-card">

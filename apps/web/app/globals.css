@@ -1,14 +1,232 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;1,500;1,600&display=swap');
-:root{--ink:#252334;--muted:#918c9f;--purple:#7b5fc7;--lavender:#c9b9ff;--cream:#faf9f7;--line:#ebe8f0;--green:#5c9a82}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--cream);color:var(--ink);font-family:'DM Sans',sans-serif}
-a{color:inherit;text-decoration:none}
-button,input,select,textarea{font:inherit}
-.wordmark{font:600 17px 'DM Mono',monospace;letter-spacing:.12em}
-.wordmark span{color:var(--lavender)}
-.eyebrow{font:11px 'DM Mono',monospace;letter-spacing:.16em;color:#aba7b6;margin:0 0 22px}
-h1,h2,h3,p{margin-top:0}
-.category-pill{font:10px 'DM Mono',monospace;color:var(--purple);background:#f1edff;padding:6px 9px;border-radius:3px}
-.empty-state{border:1px dashed #dcd6e5;padding:48px;text-align:center;color:var(--muted);font-size:14px}
-.close-button{border:0;background:transparent;font-size:26px;color:var(--muted);cursor:pointer}
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css');
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+
+:root {
+  --bg-base: #f6f9ff;
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-strong: rgba(255, 255, 255, 0.92);
+  --ink: #1b2240;
+  --ink-sub: #536087;
+  --muted: #8893b2;
+  --line: rgba(124, 145, 204, 0.22);
+  --line-soft: rgba(124, 145, 204, 0.12);
+  --accent-blue: #4f7cff;
+  --accent-violet: #7c66ff;
+  --accent-sky: #38bdf8;
+  --today-line: #6c5ce7;
+  --day-w: 58px;
+  --radius-lg: 22px;
+  --shadow-soft: 0 18px 48px rgba(79, 108, 196, 0.10), 0 2px 10px rgba(79, 108, 196, 0.05);
+  --shadow-bar: 0 6px 18px rgba(55, 78, 150, 0.10);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: hidden;
+  color: var(--ink);
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  background:
+    radial-gradient(900px 520px at 12% -6%, rgba(165, 216, 255, 0.55), transparent 60%),
+    radial-gradient(760px 480px at 88% 4%, rgba(203, 187, 255, 0.52), transparent 58%),
+    radial-gradient(640px 420px at 52% 96%, rgba(255, 214, 235, 0.35), transparent 60%),
+    var(--bg-base);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+/* Shared celestial surfaces & typography */
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: "Plus Jakarta Sans", "Pretendard Variable", sans-serif;
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: 0.14em;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.wordmark-star {
+  color: var(--accent-violet);
+  font-size: 14px;
+  line-height: 1;
+  filter: drop-shadow(0 0 8px rgba(124, 102, 255, 0.55));
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: "DM Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent-violet);
+}
+
+.eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent-sky), var(--accent-violet));
+  box-shadow: 0 0 10px rgba(79, 124, 255, 0.7);
+}
+
+.category-pill {
+  --ev-soft: #ebe4ff;
+  --ev-border: rgba(124, 102, 255, 0.28);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--ev-border);
+  border-radius: 999px;
+  background: var(--ev-soft);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.empty-state {
+  padding: 48px 32px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.close-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(246, 249, 255, 0.9);
+  color: var(--ink-sub);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.close-button:hover {
+  border-color: rgba(124, 102, 255, 0.45);
+  color: var(--accent-violet);
+  transform: translateY(-1px);
+}
+
+/* Celestial pastel category tokens */
+.all {
+  --ev-color: #6c5ce7;
+  --ev-soft: #ebe4ff;
+  --ev-fill: linear-gradient(135deg, #e7e2ff, #f1edff);
+  --ev-border: rgba(108, 92, 231, 0.34);
+}
+
+.goods {
+  --ev-color: #0ea5e9;
+  --ev-soft: #daf3ff;
+  --ev-fill: linear-gradient(135deg, #c7f0ff, #dff5ff);
+  --ev-border: rgba(14, 165, 233, 0.36);
+}
+
+.offline {
+  --ev-color: #f59e0b;
+  --ev-soft: #ffecd1;
+  --ev-fill: linear-gradient(135deg, #ffe0b2, #ffefd6);
+  --ev-border: rgba(245, 158, 11, 0.38);
+}
+
+.music {
+  --ev-color: #14b8a6;
+  --ev-soft: #d4f7f1;
+  --ev-fill: linear-gradient(135deg, #bdf2e8, #dcf9f3);
+  --ev-border: rgba(20, 184, 166, 0.38);
+}
+
+.ticket {
+  --ev-color: #8b5cf6;
+  --ev-soft: #ebe4ff;
+  --ev-fill: linear-gradient(135deg, #dfd4ff, #efe9ff);
+  --ev-border: rgba(139, 92, 246, 0.38);
+}
+
+.application {
+  --ev-color: #ec4899;
+  --ev-soft: #ffe1f0;
+  --ev-fill: linear-gradient(135deg, #ffd9ec, #ffedf6);
+  --ev-border: rgba(236, 72, 153, 0.35);
+}
+
+.online {
+  --ev-color: #10b981;
+  --ev-soft: #d9f7e8;
+  --ev-fill: linear-gradient(135deg, #c6f5e1, #e3fbf1);
+  --ev-border: rgba(16, 185, 129, 0.36);
+}
+
+.broadcast {
+  --ev-color: #4f7cff;
+  --ev-soft: #dfebff;
+  --ev-fill: linear-gradient(135deg, #cce0ff, #e4efff);
+  --ev-border: rgba(79, 124, 255, 0.38);
+}
+
+.collaboration {
+  --ev-color: #f43f5e;
+  --ev-soft: #ffe0e8;
+  --ev-fill: linear-gradient(135deg, #ffd4e5, #ffe8f1);
+  --ev-border: rgba(244, 63, 94, 0.34);
+}
+
+.announcement {
+  --ev-color: #ca8a04;
+  --ev-soft: #fff3cf;
+  --ev-fill: linear-gradient(135deg, #fff0c2, #fff8e1);
+  --ev-border: rgba(202, 138, 4, 0.34);
+}
+
+.other {
+  --ev-color: #64748b;
+  --ev-soft: #e6eaf2;
+  --ev-fill: linear-gradient(135deg, #e2e8f3, #f1f4fa);
+  --ev-border: rgba(100, 116, 139, 0.32);
+}
