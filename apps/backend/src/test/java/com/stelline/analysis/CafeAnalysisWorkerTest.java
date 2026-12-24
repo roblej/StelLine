@@ -5,13 +5,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.stelline.monitoring.StelLinePipelineMetrics;
 import com.stelline.naver.config.NaverCafeBoardProperties;
+import com.stelline.naver.dto.CafeArticleDetail;
 import com.stelline.naver.dto.CafeNoticeArticle;
 import com.stelline.naver.exception.NaverSessionExpiredException;
 import com.stelline.naver.service.NaverCafeArticleDetailService;
@@ -52,7 +59,11 @@ class CafeAnalysisWorkerTest {
         jdbc = mock(JdbcTemplate.class);
         registry = new SimpleMeterRegistry();
         metrics = new StelLinePipelineMetrics(registry);
-        worker = new CafeAnalysisWorker(
+        worker = worker(URI.create("http://localhost:11434/api/chat"));
+    }
+
+    private CafeAnalysisWorker worker(URI llmUrl) {
+        return new CafeAnalysisWorker(
                 jdbc,
                 board,
                 details,
@@ -62,7 +73,7 @@ class CafeAnalysisWorkerTest {
                 "test-cafe",
                 TEST_CAFE_ID,
                 "production-cafe",
-                URI.create("http://localhost:11434/api/chat"),
+                llmUrl,
                 "test-model",
                 metrics
         );
@@ -104,6 +115,56 @@ class CafeAnalysisWorkerTest {
 
         assertThat(registry.get("stelline.analysis.jobs.processed")
                 .tag("outcome", "session_expired").counter().count()).isOne();
+    }
+
+    @Test
+    void analyzesImageOnlyArticleUsingTitleAndPublishedDate() throws Exception {
+        var requestBody = new AtomicReference<String>();
+        var server = com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/chat", exchange -> {
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] response = "{\"message\":{\"content\":\"{\\\"events\\\":[]}\"}}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var llmUrl = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/api/chat");
+            worker = worker(llmUrl);
+            var job = new CafeAnalysisWorker.Job("d".repeat(64), "제목", "작성자", POSTED_AT,
+                    TEST_CAFE_ID, 101L);
+            when(details.fetch(TEST_CAFE_ID, 101L)).thenReturn(Optional.of(
+                    new CafeArticleDetail(101L, "제목", "", "작성자")));
+
+            worker.process(job);
+
+            assertThat(requestBody.get())
+                    .contains("Title: 제목")
+                    .contains("Published: " + Instant.ofEpochMilli(POSTED_AT));
+            verify(persistence).complete(eq(job.hash()), eq(TEST_CAFE_ID), eq(true), any(),
+                    eq(""), any(), anyString());
+            assertThat(registry.get("stelline.analysis.jobs.processed")
+                    .tag("outcome", "success").counter().count()).isOne();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void recordsErrorWhenArticleDetailIsUnavailable() {
+        var job = new CafeAnalysisWorker.Job("e".repeat(64), "제목", "작성자", POSTED_AT,
+                TEST_CAFE_ID, 101L);
+        when(details.fetch(TEST_CAFE_ID, 101L)).thenReturn(Optional.empty());
+
+        worker.process(job);
+
+        assertThat(registry.get("stelline.analysis.jobs.processed")
+                .tag("outcome", "error").counter().count()).isOne();
+        verify(persistence, never()).complete(any(), anyLong(), eq(true), any(), any(),
+                any(), any());
     }
 
     @Test

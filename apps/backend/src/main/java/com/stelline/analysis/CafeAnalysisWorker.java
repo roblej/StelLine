@@ -183,7 +183,7 @@ public class CafeAnalysisWorker {
             log.error("Naver browser login session expired while processing cafe analysis job {} (cafeId={}). Re-login the dedicated Chromium profile.", job.hash(), job.cafeId());
         } catch (RuntimeException ex) {
             metrics.recordJobError();
-            log.warn("Cafe analysis job {} will retry ({})", job.hash(), ex.getClass().getSimpleName());
+            log.warn("Cafe analysis job {} will retry ({}: {})", job.hash(), ex.getClass().getSimpleName(), ex.getMessage());
         }
     }
 
@@ -192,10 +192,10 @@ public class CafeAnalysisWorker {
         long articleId = match.articleId();
         persistence.prepareReview(cafe.id(), cafe.test(), match);
         var detail = details.fetch(cafe.id(), articleId)
-                .filter(article -> article.body() != null && !article.body().isBlank())
                 .orElseThrow(() -> new IllegalStateException("Full cafe article body is unavailable"));
+        String body = detail.body() == null ? "" : detail.body();
         String source = "Title: " + match.title() + "\nPublished: " + match.publishedAt()
-                + "\n\n" + detail.body();
+                + (body.isBlank() ? "" : "\n\n" + body);
         String response;
         var sample = metrics.startLlmRequest();
         boolean llmSucceeded = false;
@@ -215,7 +215,7 @@ public class CafeAnalysisWorker {
         }
         var result = mapper.writeValueAsString(Map.of("articleId", articleId, "model", model,
                 "sourceCompleteness", "FULL", "analysis", output));
-        persistence.complete(job.hash(), cafe.id(), cafe.test(), match, detail.body(), output, result);
+        persistence.complete(job.hash(), cafe.id(), cafe.test(), match, body, output, result);
     }
 
     private CafeNoticeArticle knownArticle(Job job, Cafe cafe) {
