@@ -160,9 +160,9 @@ class DeviceHeartbeatServiceTest {
                 .gauge()
                 .value();
         double receivedTotal = freshRegistry
-                .get("stelline.collector.app.received.total")
-                .gauge()
-                .value();
+                .get("stelline.collector.app.received")
+                .functionCounter()
+                .count();
 
         assertThat(lastHeartbeatSeconds)
                 .isNotNaN()

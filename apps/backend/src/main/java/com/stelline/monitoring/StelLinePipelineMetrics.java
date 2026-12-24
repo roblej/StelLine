@@ -66,8 +66,12 @@ public class StelLinePipelineMetrics {
                         })
                 .description("Whether the AlertApp notification listener is connected")
                 .register(registry);
-        // Prometheus strips a trailing ".total" from gauge names, so expose
-        // monotonic-looking aliases under the "_total" names used by dashboards.
+        // PrometheusMeterRegistry exports counters as "<name>_total" and strips a
+        // trailing ".total" from gauge names, so registering both a counter named
+        // "stelline.collector.app.received" and a gauge named
+        // "stelline.collector.app.received.total" produces duplicate
+        // "stelline_collector_app_received_total" series and fails registration.
+        // FunctionCounter alone exposes the dashboard's "_total" names cleanly.
         FunctionCounter.builder("stelline.collector.app.received", heartbeat,
                         reference -> {
                             var snapshot = reference.get();
@@ -96,33 +100,6 @@ public class StelLinePipelineMetrics {
                 .description("Notification deliveries failed by AlertApp")
                 .register(registry);
 
-        Gauge.builder("stelline.collector.app.received.total",
-                        heartbeat, reference -> {
-                            var snapshot = reference.get();
-                            return snapshot == null
-                                    ? Double.NaN
-                                    : (double) snapshot.receivedCount();
-                        })
-                .description("Notifications received by AlertApp")
-                .register(registry);
-        Gauge.builder("stelline.collector.app.sent.success.total",
-                        heartbeat, reference -> {
-                            var snapshot = reference.get();
-                            return snapshot == null
-                                    ? Double.NaN
-                                    : (double) snapshot.sentSuccessCount();
-                        })
-                .description("Notifications successfully sent by AlertApp")
-                .register(registry);
-        Gauge.builder("stelline.collector.app.sent.failed.total",
-                        heartbeat, reference -> {
-                            var snapshot = reference.get();
-                            return snapshot == null
-                                    ? Double.NaN
-                                    : (double) snapshot.sentFailedCount();
-                        })
-                .description("Notification deliveries failed by AlertApp")
-                .register(registry);
         Gauge.builder("stelline.collector.app.pending.retry",
                         heartbeat, reference -> {
                             var snapshot = reference.get();

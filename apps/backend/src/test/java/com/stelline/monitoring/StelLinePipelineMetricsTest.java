@@ -24,12 +24,12 @@ class StelLinePipelineMetricsTest {
                 .gauge().value()).isNaN();
         assertThat(registry.get("stelline.collector.listener.connected")
                 .gauge().value()).isNaN();
-        assertThat(registry.get("stelline.collector.app.received.total")
-                .gauge().value()).isNaN();
-        assertThat(registry.get("stelline.collector.app.sent.success.total")
-                .gauge().value()).isNaN();
-        assertThat(registry.get("stelline.collector.app.sent.failed.total")
-                .gauge().value()).isNaN();
+        assertThat(registry.get("stelline.collector.app.received")
+                .functionCounter().count()).isNaN();
+        assertThat(registry.get("stelline.collector.app.sent.success")
+                .functionCounter().count()).isNaN();
+        assertThat(registry.get("stelline.collector.app.sent.failed")
+                .functionCounter().count()).isNaN();
         assertThat(registry.get("stelline.collector.app.pending.retry")
                 .gauge().value()).isNaN();
         assertThat(registry.get("stelline.notification.last.received.timestamp.seconds")
@@ -56,12 +56,12 @@ class StelLinePipelineMetricsTest {
                 .gauge().value()).isGreaterThanOrEqualTo(10.0);
         assertThat(registry.get("stelline.collector.listener.connected")
                 .gauge().value()).isEqualTo(1.0);
-        assertThat(registry.get("stelline.collector.app.received.total")
-                .gauge().value()).isEqualTo(12.0);
-        assertThat(registry.get("stelline.collector.app.sent.success.total")
-                .gauge().value()).isEqualTo(9.0);
-        assertThat(registry.get("stelline.collector.app.sent.failed.total")
-                .gauge().value()).isEqualTo(3.0);
+        assertThat(registry.get("stelline.collector.app.received")
+                .functionCounter().count()).isEqualTo(12.0);
+        assertThat(registry.get("stelline.collector.app.sent.success")
+                .functionCounter().count()).isEqualTo(9.0);
+        assertThat(registry.get("stelline.collector.app.sent.failed")
+                .functionCounter().count()).isEqualTo(3.0);
         assertThat(registry.get("stelline.collector.app.pending.retry")
                 .gauge().value()).isEqualTo(2.0);
 

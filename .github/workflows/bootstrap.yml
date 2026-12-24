@@ -34,6 +34,17 @@ jobs:
           cache: gradle
           cache-dependency-path: apps/alert-app/**/*.gradle*
 
+      - name: Restore fixed debug keystore
+        if: ${{ inputs.install_waydroid }}
+        env:
+          ALERT_APP_DEBUG_KEYSTORE_B64: ${{ secrets.ALERT_APP_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          : "${ALERT_APP_DEBUG_KEYSTORE_B64:?ALERT_APP_DEBUG_KEYSTORE_B64 is required when install_waydroid is true}"
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ALERT_APP_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+
       - name: Build AlertApp debug APK
         if: ${{ inputs.install_waydroid }}
         working-directory: apps/alert-app

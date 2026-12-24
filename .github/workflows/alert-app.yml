@@ -1,0 +1,137 @@
+name: AlertApp CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/alert-app/**'
+      - '.github/workflows/alert-app.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/alert-app/**'
+      - '.github/workflows/alert-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stelline-alert-app-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/alert-app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: apps/alert-app/**/*.gradle*
+      - name: Build AlertApp debug APK
+        run: ./gradlew --no-daemon assembleDebug
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java for AlertApp build
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: apps/alert-app/**/*.gradle*
+
+      - name: Restore fixed debug keystore
+        env:
+          ALERT_APP_DEBUG_KEYSTORE_B64: ${{ secrets.ALERT_APP_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          : "${ALERT_APP_DEBUG_KEYSTORE_B64:?ALERT_APP_DEBUG_KEYSTORE_B64 is required}"
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ALERT_APP_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+
+      - name: Build AlertApp debug APK
+        working-directory: apps/alert-app
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Deploy AlertApp over Tailscale SSH
+        env:
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_TAILSCALE_IP: ${{ secrets.SERVER_TAILSCALE_IP }}
+        run: |
+          set -euo pipefail
+          : "${SERVER_USER:?SERVER_USER is required}"
+          : "${SERVER_TAILSCALE_IP:?SERVER_TAILSCALE_IP is required}"
+          [[ "$SERVER_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Invalid SERVER_USER" >&2; exit 1; }
+          [[ "$SERVER_TAILSCALE_IP" =~ ^[0-9a-fA-F:.]+$ ]] || { echo "Invalid SERVER_TAILSCALE_IP" >&2; exit 1; }
+
+          SSH_OPTS=(
+            -o StrictHostKeyChecking=accept-new
+            -o BatchMode=yes
+            -o ConnectTimeout=20
+            -o ServerAliveInterval=15
+          )
+          REMOTE="${SERVER_USER}@${SERVER_TAILSCALE_IP}"
+
+          APK_PATH="apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH" || { echo "Missing built APK: $APK_PATH" >&2; exit 1; }
+          APK_B64="$(base64 < "$APK_PATH" | tr -d '\r\n')"
+          EXPECTED_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+
+          {
+            printf 'APK_B64=%q\n' "$APK_B64"
+            printf 'EXPECTED_SHA256=%q\n' "$EXPECTED_SHA256"
+            cat <<'REMOTE_DEPLOY'
+          set -euo pipefail
+          if ! waydroid status 2>&1 | grep -q 'Session:[[:space:]]*RUNNING'; then
+            echo "Waydroid is not running on the server" >&2
+            exit 1
+          fi
+
+          tmp_apk="$(mktemp /tmp/stelline-alert-app.XXXXXX.apk)"
+          trap 'rm -f "$tmp_apk"' EXIT
+          printf '%s' "$APK_B64" | base64 -d > "$tmp_apk"
+          ACTUAL_SHA256="$(sha256sum "$tmp_apk" | awk '{print $1}')"
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "Staged APK SHA-256 mismatch: expected=$EXPECTED_SHA256 actual=$ACTUAL_SHA256" >&2
+            exit 1
+          fi
+
+          APK="$HOME/StelLine/apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
+          mkdir -p "$(dirname "$APK")"
+          cp "$tmp_apk" "${APK}.tmp"
+          mv "${APK}.tmp" "$APK"
+
+          waydroid app install "$tmp_apk"
+
+          INSTALLED_APK="$(sudo -n waydroid shell pm path com.stelline.alert | tr -d '\r' | sed -n 's/^package://p' | head -n 1)"
+          test -n "$INSTALLED_APK" || { echo "com.stelline.alert is not installed in Waydroid" >&2; exit 1; }
+          INSTALLED_SHA256="$(sudo -n waydroid shell sha256sum "$INSTALLED_APK" | awk '{print $1}')"
+          if [[ "$INSTALLED_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "Installed APK SHA-256 mismatch: expected=$EXPECTED_SHA256 actual=$INSTALLED_SHA256" >&2
+            exit 1
+          fi
+
+          sudo -n waydroid shell cmd notification allow_listener com.stelline.alert/com.stelline.alert.notification.NaverCafeNotificationListener
+          sudo -n waydroid shell dumpsys package com.stelline.alert | grep -E 'versionCode|versionName|lastUpdateTime'
+          REMOTE_DEPLOY
+          } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'
