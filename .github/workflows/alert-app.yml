@@ -58,9 +58,11 @@ jobs:
         run: |
           set -euo pipefail
           : "${ALERT_APP_DEBUG_KEYSTORE_B64:?ALERT_APP_DEBUG_KEYSTORE_B64 is required}"
-          mkdir -p "$HOME/.android"
-          printf '%s' "$ALERT_APP_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
+          mkdir -p "$RUNNER_TEMP"
+          printf '%s' "$ALERT_APP_DEBUG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+          chmod 600 "$RUNNER_TEMP/debug.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey -storepass android >/dev/null
+          echo "ALERT_APP_DEBUG_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Build AlertApp debug APK
         working-directory: apps/alert-app
@@ -119,19 +121,24 @@ jobs:
           APK="$HOME/StelLine/apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
           mkdir -p "$(dirname "$APK")"
           cp "$tmp_apk" "${APK}.tmp"
+          chmod 644 "${APK}.tmp"
           mv "${APK}.tmp" "$APK"
+          chmod 644 "$APK"
 
-          waydroid app install "$tmp_apk"
+          APK_SIZE="$(stat -c%s "$tmp_apk")"
+          INSTALL_OUT="$(sudo -n waydroid shell -- pm install -r -t -S "$APK_SIZE" < "$tmp_apk" 2>&1)"
+          echo "$INSTALL_OUT"
+          grep -q '^Success' <<< "$INSTALL_OUT"
 
-          INSTALLED_APK="$(sudo -n waydroid shell pm path com.stelline.alert | tr -d '\r' | sed -n 's/^package://p' | head -n 1)"
+          INSTALLED_APK="$(sudo -n waydroid shell -- pm path com.stelline.alert | tr -d '\r' | sed -n 's/^package://p' | head -n 1)"
           test -n "$INSTALLED_APK" || { echo "com.stelline.alert is not installed in Waydroid" >&2; exit 1; }
-          INSTALLED_SHA256="$(sudo -n waydroid shell sha256sum "$INSTALLED_APK" | awk '{print $1}')"
+          INSTALLED_SHA256="$(sudo -n waydroid shell -- sha256sum "$INSTALLED_APK" | awk '{print $1}')"
           if [[ "$INSTALLED_SHA256" != "$EXPECTED_SHA256" ]]; then
             echo "Installed APK SHA-256 mismatch: expected=$EXPECTED_SHA256 actual=$INSTALLED_SHA256" >&2
             exit 1
           fi
 
-          sudo -n waydroid shell cmd notification allow_listener com.stelline.alert/com.stelline.alert.notification.NaverCafeNotificationListener
-          sudo -n waydroid shell dumpsys package com.stelline.alert | grep -E 'versionCode|versionName|lastUpdateTime'
+          sudo -n waydroid shell -- cmd notification allow_listener com.stelline.alert/com.stelline.alert.notification.NaverCafeNotificationListener
+          sudo -n waydroid shell -- dumpsys package com.stelline.alert | grep -E 'versionCode|versionName|lastUpdateTime'
           REMOTE_DEPLOY
           } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'

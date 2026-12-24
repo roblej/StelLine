@@ -14,6 +14,15 @@ android {
         versionName "0.1.0"
     }
 
+    signingConfigs {
+        debug {
+            def customKeystore = System.getenv("ALERT_APP_DEBUG_KEYSTORE")
+            if (customKeystore) {
+                storeFile file(customKeystore)
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false

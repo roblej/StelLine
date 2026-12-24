@@ -41,9 +41,11 @@ jobs:
         run: |
           set -euo pipefail
           : "${ALERT_APP_DEBUG_KEYSTORE_B64:?ALERT_APP_DEBUG_KEYSTORE_B64 is required when install_waydroid is true}"
-          mkdir -p "$HOME/.android"
-          printf '%s' "$ALERT_APP_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
+          mkdir -p "$RUNNER_TEMP"
+          printf '%s' "$ALERT_APP_DEBUG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+          chmod 600 "$RUNNER_TEMP/debug.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey -storepass android >/dev/null
+          echo "ALERT_APP_DEBUG_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Build AlertApp debug APK
         if: ${{ inputs.install_waydroid }}
