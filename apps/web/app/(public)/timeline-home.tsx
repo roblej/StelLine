@@ -5,20 +5,14 @@ import { getPublished } from './api';
 import { formatDate } from '../shared/format';
 import type { Category, TimelineEvent } from '../shared/types';
 import { categoryLabels } from '../shared/types';
+import MobileSchedule from './mobile-schedule';
+import {
+  KST_OFFSET_MS, addDays, categoryClass, categoryOrder, dayDistance, ddayLabel,
+  eventEnd, eventStart, seoulDayFromKey, seoulDayKey, timeFormatter, todaySeoul, weekdays,
+} from './schedule-utils';
 
 const MINIMUM_DAYS = 90;
 const DAY_WIDTH = 58;
-const DAY = 86_400_000;
-
-const categoryClass: Record<Category, string> = {
-  GOODS_SALE: 'goods', OFFLINE_EVENT: 'offline', MUSIC_RELEASE: 'music', TICKET: 'ticket', APPLICATION: 'application',
-  ONLINE_EVENT: 'online', BROADCAST: 'broadcast', COLLABORATION: 'collaboration', ANNOUNCEMENT: 'announcement', OTHER: 'other'
-};
-const categoryOrder = Object.keys(categoryLabels) as Category[];
-const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
-const timeFormatter = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false });
-const seoulDayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 type HoverRange = { start: number; end: number };
 type PlacedEvent = {
@@ -34,19 +28,6 @@ type PlacedEvent = {
 };
 type DragState = { pointerId: number; startX: number; startScroll: number; moved: boolean; captured: boolean };
 
-function seoulDayKey(value: Date | string) {
-  const date = typeof value === 'string' ? new Date(value) : value;
-  return Number.isNaN(date.getTime()) ? '' : seoulDayFormatter.format(date);
-}
-function seoulDay(value: Date | string) {
-  const [year, month, day] = seoulDayKey(value).split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, day));
-}
-function todaySeoul() { return seoulDay(new Date()); }
-function addDays(value: Date, days: number) { const result = new Date(value); result.setUTCDate(result.getUTCDate() + days); return result; }
-function dayDistance(from: Date, to: Date) { return Math.round((seoulDay(to).getTime() - seoulDay(from).getTime()) / DAY); }
-function eventStart(event: TimelineEvent) { return event.startsAt ? seoulDay(event.startsAt) : null; }
-function eventEnd(event: TimelineEvent) { return event.endsAt ? seoulDay(event.endsAt) : eventStart(event); }
 function monthKey(day: Date) { return `${day.getUTCFullYear()}.${String(day.getUTCMonth() + 1).padStart(2, '0')}`; }
 
 function initialRange(events: TimelineEvent[]) {
@@ -56,15 +37,6 @@ function initialRange(events: TimelineEvent[]) {
   const start = new Date(Math.min(addDays(dated[0], -21).getTime(), addDays(today, -45).getTime()));
   const end = new Date(Math.max(addDays(dated.at(-1)!, 21).getTime(), addDays(today, 45).getTime()));
   return { start, days: Math.max(MINIMUM_DAYS, dayDistance(start, end) + 1) };
-}
-
-function ddayLabel(startIdx: number, endIdx: number, todayIdx: number) {
-  if (todayIdx >= startIdx && todayIdx <= endIdx) {
-    const left = endIdx - todayIdx;
-    return left === 0 ? '오늘' : `진행중 · D-${left}`;
-  }
-  if (todayIdx < startIdx) return `D-${startIdx - todayIdx}`;
-  return '종료';
 }
 
 function estimateContentPx(label: string, title: string, meta: string) {
@@ -117,9 +89,14 @@ export default function TimelineHome() {
   const [hoveredRange, setHoveredRange] = useState<HoverRange | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [mobileView, setMobileView] = useState<'calendar' | 'agenda'>('calendar');
+  const [selectedDateKey, setSelectedDateKey] = useState(() => seoulDayKey(todaySeoul()));
+  const [calYear, setCalYear] = useState(() => todaySeoul().getUTCFullYear());
+  const [calMonth, setCalMonth] = useState(() => todaySeoul().getUTCMonth());
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const suppressBarClickRef = useRef(false);
+  const hasInitialDesktopScrollRef = useRef(false);
 
   useEffect(() => {
     getPublished()
@@ -184,8 +161,10 @@ export default function TimelineHome() {
   }), [events, viewStart, viewEnd]);
 
   const filtered = useMemo(() => activeCategory === 'ALL' ? displayed : displayed.filter(event => event.category === activeCategory), [displayed, activeCategory]);
+  const allCategoryFiltered = useMemo(() => activeCategory === 'ALL' ? events : events.filter(event => event.category === activeCategory), [events, activeCategory]);
   const placed = useMemo(() => placeEvents(filtered, viewStart, range.days, todayIndex), [filtered, viewStart, range.days, todayIndex]);
   const lanes = useMemo(() => buildLanes(placed), [placed]);
+  const todayKey = seoulDayKey(todayDate);
 
   const scrollToToday = useCallback((smooth = true) => {
     const scroll = scrollRef.current;
@@ -195,10 +174,28 @@ export default function TimelineHome() {
   }, [safeTodayIndex]);
 
   useEffect(() => {
+    hasInitialDesktopScrollRef.current = false;
     if (loading || error || !scrollRef.current) return;
     const scroll = scrollRef.current;
-    const frame = requestAnimationFrame(() => scrollToToday(false));
+    const frame = requestAnimationFrame(() => {
+      if (hasInitialDesktopScrollRef.current || scroll.clientWidth <= 0) return;
+      scrollToToday(false);
+      hasInitialDesktopScrollRef.current = true;
+    });
     return () => cancelAnimationFrame(frame);
+  }, [loading, error, range.days, viewStart, scrollToToday]);
+
+  useEffect(() => {
+    if (loading || error || !scrollRef.current) return;
+    if (typeof ResizeObserver === 'undefined') return;
+    const scroll = scrollRef.current;
+    const observer = new ResizeObserver(() => {
+      if (hasInitialDesktopScrollRef.current || scroll.clientWidth <= 0) return;
+      scrollToToday(false);
+      hasInitialDesktopScrollRef.current = true;
+    });
+    observer.observe(scroll);
+    return () => observer.disconnect();
   }, [loading, error, range.days, viewStart, scrollToToday]);
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -259,18 +256,48 @@ export default function TimelineHome() {
     event.currentTarget.classList.remove('is-dragging');
   };
 
-  const openEvent = (event: TimelineEvent) => {
+  const openEvent = useCallback((event: TimelineEvent) => {
     if (suppressBarClickRef.current) {
       suppressBarClickRef.current = false;
       return;
     }
     setSelected(event);
-  };
+  }, []);
 
   const selectCategory = (category: 'ALL' | Category) => {
     setActiveCategory(category);
     setHoveredRange(null);
   };
+
+  const handleTodayClick = () => {
+    if (scrollRef.current && scrollRef.current.clientWidth > 0) scrollToToday(true);
+    if (mobileView === 'agenda') {
+      const todayGroup = document.querySelector('[data-agenda-today="true"]');
+      if (todayGroup) todayGroup.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    setSelectedDateKey(seoulDayKey(todayDate));
+    setCalYear(todayDate.getUTCFullYear());
+    setCalMonth(todayDate.getUTCMonth());
+  };
+
+  const handleSelectMobileDate = useCallback((key: string) => {
+    const date = seoulDayFromKey(key);
+    if (Number.isNaN(date.getTime())) return;
+    setSelectedDateKey(key);
+    setCalYear(date.getUTCFullYear());
+    setCalMonth(date.getUTCMonth());
+  }, []);
+
+  const handleShiftMonth = useCallback((delta: number) => {
+    const target = new Date(Date.UTC(calYear, calMonth + delta, 1));
+    const targetYear = target.getUTCFullYear();
+    const targetMonth = target.getUTCMonth();
+    setCalYear(targetYear);
+    setCalMonth(targetMonth);
+    const sameMonthAsToday = targetYear === todayDate.getUTCFullYear() && targetMonth === todayDate.getUTCMonth();
+    setSelectedDateKey(sameMonthAsToday ? seoulDayKey(todayDate) : seoulDayKey(target));
+  }, [calYear, calMonth, todayDate]);
 
   const hoverRange = (item: PlacedEvent) => setHoveredRange({ start: item.startIdx, end: item.endIdx });
   const clearHover = () => setHoveredRange(null);
@@ -308,6 +335,29 @@ export default function TimelineHome() {
         <a className="wordmark" href="/">STEL<span className="wordmark-star">✦</span>LINE</a>
         <div className="nav-right">
           <span className="nav-pill">Timeline</span>
+          <div className="mobile-top-actions">
+            <div className="mobile-segmented" role="tablist" aria-label="보기 방식">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileView === 'calendar'}
+                className={`seg-btn${mobileView === 'calendar' ? ' active' : ''}`}
+                onClick={() => setMobileView('calendar')}
+              >
+                달력
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileView === 'agenda'}
+                className={`seg-btn${mobileView === 'agenda' ? ' active' : ''}`}
+                onClick={() => setMobileView('agenda')}
+              >
+                목록
+              </button>
+            </div>
+            <button type="button" className="mobile-today-btn" onClick={handleTodayClick}>오늘</button>
+          </div>
         </div>
       </header>
 
@@ -345,6 +395,20 @@ export default function TimelineHome() {
       <div className="board-wrap">
         {loading && <div className="empty-state">별빛을 날짜 축에 배치하는 중이에요…</div>}
         {!loading && error && <div className="empty-state error">{error}</div>}
+        {!loading && !error && (
+          <MobileSchedule
+            events={allCategoryFiltered}
+            todayKey={todayKey}
+            view={mobileView}
+            selectedDateKey={selectedDateKey}
+            calYear={calYear}
+            calMonth={calMonth}
+            selectedEventId={selected?.id ?? null}
+            onSelectDate={handleSelectMobileDate}
+            onShiftMonth={handleShiftMonth}
+            onSelectEvent={openEvent}
+          />
+        )}
         {!loading && !error && (
           <div className="gantt-card">
             <div ref={scrollRef} className="gantt-scroller" onPointerDown={startDrag} onPointerMove={drag} onPointerUp={stopDrag} onPointerCancel={stopDrag}>
@@ -445,6 +509,7 @@ export default function TimelineHome() {
 
     <div className={`drawer-backdrop${selected ? ' open' : ''}`} onClick={() => setSelected(null)} aria-hidden="true" />
     <aside className={`drawer${selected ? ' open' : ''}`} aria-hidden={!selected} aria-label="일정 상세">
+      <div className="sheet-handle" aria-hidden="true" />
       {selected && (
         <>
           <div className="drawer-head">
