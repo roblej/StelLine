@@ -109,7 +109,9 @@ jobs:
             exit 1
           fi
 
-          tmp_apk="$(mktemp /tmp/stelline-alert-app.XXXXXX.apk)"
+          APK="$HOME/StelLine/apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
+          mkdir -p "$(dirname "$APK")"
+          tmp_apk="$(mktemp "$(dirname "$APK")/.app-debug.XXXXXX.apk")"
           trap 'rm -f "$tmp_apk"' EXIT
           printf '%s' "$APK_B64" | base64 -d > "$tmp_apk"
           ACTUAL_SHA256="$(sha256sum "$tmp_apk" | awk '{print $1}')"
@@ -118,8 +120,6 @@ jobs:
             exit 1
           fi
 
-          APK="$HOME/StelLine/apps/alert-app/app/build/outputs/apk/debug/app-debug.apk"
-          mkdir -p "$(dirname "$APK")"
           cp "$tmp_apk" "${APK}.tmp"
           chmod 644 "${APK}.tmp"
           mv "${APK}.tmp" "$APK"
