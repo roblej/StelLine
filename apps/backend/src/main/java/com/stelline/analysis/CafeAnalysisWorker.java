@@ -75,7 +75,7 @@ public class CafeAnalysisWorker {
             Example: 아라하시 타비 신의상 공개 at 18:00 is BROADCAST.
             Use Asia/Seoul, ISO-8601 with +09:00, or YYYY-MM-DD for all-day events.
             A scheduled day with no time is allDay=true. Use null for an unspecified end.
-            Keep evidence strictly as one verbatim substring containing the date or both dates for a period.
+            Keep evidence strictly as one short verbatim substring on a single line containing the date or both dates for a period; do not include URLs or extra lines.
             Never invent details or report a generic announcement as an event without a scheduled date.
             """;
 

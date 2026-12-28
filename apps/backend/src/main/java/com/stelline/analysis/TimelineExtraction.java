@@ -60,43 +60,68 @@ final class TimelineExtraction {
         String endText = event.path("endsAt").asText("").strip();
         try {
             String quote = event.path("evidence").asText("").strip();
-            if (title.isEmpty() || title.length() > 200 || quote.isEmpty() || !normalize(source).contains(normalize(quote))
-                    || !event.path("allDay").isBoolean()) {
+            if (title.isEmpty() || title.length() > 200 || quote.isEmpty() || !event.path("allDay").isBoolean()) {
                 log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
                         title, startText, endText, "missing or invalid fields or evidence mismatch");
                 return Optional.empty();
             }
             var category = TimelineCategory.valueOf(event.path("category").asText(""));
-            String datedEvidence = normalize(quote);
-            var clocks = clocksIn(datedEvidence);
-            boolean allDay = clocks.isEmpty();
-            List<LocalTime> periodClocks = !endText.isEmpty() && clocks.size() == 2
-                    ? List.copyOf(clocks) : List.of();
-            Set<LocalTime> startClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getFirst());
-            Set<LocalTime> endClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getLast());
-            Instant start = startText.isEmpty()
-                    ? recoverSingleDate(datedEvidence, endText, clocks)
-                    : asInstant(startText, startClocks, endText.isEmpty());
-            Instant end = endText.isEmpty() ? null : asInstant(endText, endClocks, false);
-            if (!supportsDate(start, datedEvidence)
-                    || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, datedEvidence)))) {
-                log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
-                        title, startText, endText, "date/endDate validation failed");
+            if (normalize(source).contains(normalize(quote))) {
+                return matchCandidate(event, source, quote, title, startText, endText, category);
+            }
+            if (quote.contains("\n") || quote.contains("\r")) {
+                for (String line : quote.split("\\R+")) {
+                    String stripped = line.strip();
+                    if (stripped.isEmpty()) {
+                        continue;
+                    }
+                    var matched = matchCandidate(event, source, stripped, title, startText, endText, category);
+                    if (matched.isPresent()) {
+                        return matched;
+                    }
+                }
                 return Optional.empty();
             }
-            String description = normalize(event.path("description").asText("").strip()).strip();
-            if (description.isEmpty()) {
-                description = quote;
-            } else if (description.length() > 500) {
-                description = description.substring(0, 500).strip();
-            }
-            return Optional.of(new Candidate(title, description, category, start, end, allDay, quote));
+            return matchCandidate(event, source, quote, title, startText, endText, category);
         } catch (IllegalArgumentException | DateTimeException ex) {
             log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
                     title, startText, endText,
                     ex.getClass().getSimpleName() + ": " + ex.getMessage());
             return Optional.empty();
         }
+    }
+
+    private static Optional<Candidate> matchCandidate(JsonNode event, String source, String quote,
+            String title, String startText, String endText, TimelineCategory category) {
+        if (!normalize(source).contains(normalize(quote))) {
+            log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
+                    title, startText, endText, "missing or invalid fields or evidence mismatch");
+            return Optional.empty();
+        }
+        String datedEvidence = normalize(quote);
+        var clocks = clocksIn(datedEvidence);
+        boolean allDay = clocks.isEmpty();
+        List<LocalTime> periodClocks = !endText.isEmpty() && clocks.size() == 2
+                ? List.copyOf(clocks) : List.of();
+        Set<LocalTime> startClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getFirst());
+        Set<LocalTime> endClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getLast());
+        Instant start = startText.isEmpty()
+                ? recoverSingleDate(datedEvidence, endText, clocks)
+                : asInstant(startText, startClocks, endText.isEmpty());
+        Instant end = endText.isEmpty() ? null : asInstant(endText, endClocks, false);
+        if (!supportsDate(start, datedEvidence)
+                || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, datedEvidence)))) {
+            log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
+                    title, startText, endText, "date/endDate validation failed");
+            return Optional.empty();
+        }
+        String description = normalize(event.path("description").asText("").strip()).strip();
+        if (description.isEmpty()) {
+            description = quote;
+        } else if (description.length() > 500) {
+            description = description.substring(0, 500).strip();
+        }
+        return Optional.of(new Candidate(title, description, category, start, end, allDay, quote));
     }
 
     private static String normalize(String text) {

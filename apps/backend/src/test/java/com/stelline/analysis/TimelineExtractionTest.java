@@ -167,6 +167,49 @@ class TimelineExtractionTest {
                 });
     }
 
+    @Test
+    void acceptsVerbatimLineFromMultiLineEvidenceWithTypoInUrlSuffix() {
+        String source = "12월 30일 오후 6시\n\n사키하네 후야 치지직 채널 : \n\n"
+                + "https://chzzk.naver.com/36ddb9bb4f17593b60f1b63cec86611d";
+        String evidence = "12월 30일 오후 6시\n사키하네 후야 치지직 채널 : "
+                + "https://chzzk.naver.com/36ddb9bb4f7593b60f1b63cec86611d";
+        var candidates = validate("""
+                {"events":[{
+                  "displayTitle":"후야 방송",
+                  "description":"사키하네 후야가 12월 30일 오후 6시에 방송합니다.",
+                  "category":"BROADCAST",
+                  "startsAt":"2026-12-30T18:00+09:00",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"%s"
+                }]}
+                """.formatted(evidence.replace("\n", "\\n")), source);
+
+        assertThat(candidates).singleElement().satisfies(candidate -> {
+            assertThat(candidate.evidence()).isEqualTo("12월 30일 오후 6시");
+            assertThat(candidate.description()).isEqualTo("사키하네 후야가 12월 30일 오후 6시에 방송합니다.");
+            assertThat(candidate.start()).isEqualTo(Instant.parse("2026-12-30T09:00:00Z"));
+        });
+    }
+
+    @Test
+    void rejectsMultiLineEvidenceWhenDateLineIsNotVerbatim() {
+        String source = "12월 30일 오후 6시\n사키하네 후야 치지직 채널 : https://chzzk.naver.com/abc";
+        String evidence = "12월 31일 오후 6시\n사키하네 후야 치지직 채널 : https://chzzk.naver.com/abc";
+        var candidates = validate("""
+                {"events":[{
+                  "displayTitle":"후야 방송",
+                  "category":"BROADCAST",
+                  "startsAt":"2026-12-31T18:00+09:00",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"%s"
+                }]}
+                """.formatted(evidence.replace("\n", "\\n")), source);
+
+        assertThat(candidates).isEmpty();
+    }
+
     private List<TimelineExtraction.Candidate> validate(String output) {
         return validate(output, "12월 30일 오후 6시 연말 공연");
     }
