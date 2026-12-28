@@ -16,6 +16,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    ports:
+      - "${TAILSCALE_IP:?TAILSCALE_IP must be set}:5432:5432"
 
   backend:
     image: ghcr.io/roblej/stelline/backend:${BE_IMAGE_TAG:-latest}
