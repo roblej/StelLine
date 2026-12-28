@@ -310,7 +310,7 @@
 .table-head,
 .table-row {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(130px, 1fr) 120px 90px 190px;
+  grid-template-columns: minmax(220px, 2fr) minmax(130px, 1fr) 120px 90px 230px;
   align-items: center;
   gap: 16px;
   padding: 15px 22px;
@@ -420,7 +420,7 @@
 
 .row-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: flex-end;
   gap: 7px;
@@ -439,6 +439,7 @@
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
@@ -866,6 +867,7 @@
     grid-row: 1 / span 4;
     align-self: start;
     flex-direction: column;
+    flex-wrap: wrap;
   }
 
   .row-actions button,
