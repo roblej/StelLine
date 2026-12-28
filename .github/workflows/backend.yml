@@ -130,6 +130,7 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull backend
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps backend
+          docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps ollama
           if grep -Eq '^[[:space:]]*COMPOSE_PROFILES=.*monitoring' .env; then
             docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d prometheus grafana
             docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml restart grafana
