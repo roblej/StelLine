@@ -1,0 +1,96 @@
+package com.stelline.analysis;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import tools.jackson.databind.json.JsonMapper;
+
+class TimelineExtractionTest {
+
+    private final JsonMapper mapper = JsonMapper.builder().build();
+
+    @Test
+    void normalizesTruncatedOffsetMinute() {
+        var candidates = validate("""
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "category":"OTHER",
+                  "startsAt":"2026-12-30T18:00:00+09:0",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """, "12월 30일 오후 6시 연말 공연");
+
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.getFirst().start()).isEqualTo(Instant.parse("2026-12-30T09:00:00Z"));
+    }
+
+    @Test
+    void normalizesSingleDigitHourAndCompactOffsets() {
+        for (String offset : List.of("+9:00", "+9:0", "+0900")) {
+            var candidates = validate(event("2026-12-30T18:00:00" + offset));
+            assertThat(candidates)
+                    .as("offset %s", offset)
+                    .hasSize(1);
+            assertThat(candidates.getFirst().start()).isEqualTo(Instant.parse("2026-12-30T09:00:00Z"));
+        }
+
+        var negative = validate(event("2026-12-30T18:00:00-9:30"));
+        assertThat(negative).hasSize(1);
+        assertThat(negative.getFirst().start()).isEqualTo(Instant.parse("2026-12-30T09:00:00Z"));
+    }
+
+    @Test
+    void rejectsAmbiguousOrInvalidOffsets() {
+        assertThat(validate(event("2026-12-30T18:00:00+09:3"))).isEmpty();
+        assertThat(validate(event("2026-12-30T18:00:00+25:00"))).isEmpty();
+    }
+
+    @Test
+    void keepsBareDateAsAllDay() {
+        var candidates = validate("""
+                {"events":[{
+                  "displayTitle":"연말 행사",
+                  "category":"OFFLINE_EVENT",
+                  "startsAt":"2026-12-30",
+                  "endsAt":"",
+                  "allDay":true,
+                  "evidence":"12월 30일 연말 행사"
+                }]}
+                """, "12월 30일 연말 행사");
+
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.getFirst().allDay()).isTrue();
+        assertThat(candidates.getFirst().start()).isEqualTo(Instant.parse("2026-12-29T15:00:00Z"));
+    }
+
+    private List<TimelineExtraction.Candidate> validate(String output) {
+        return validate(output, "12월 30일 오후 6시 연말 공연");
+    }
+
+    private List<TimelineExtraction.Candidate> validate(String output, String article) {
+        try {
+            return TimelineExtraction.validate(mapper.readTree(output), article);
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+    }
+
+    private String event(String startsAt) {
+        return """
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "category":"OTHER",
+                  "startsAt":"%s",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """.formatted(startsAt);
+    }
+}

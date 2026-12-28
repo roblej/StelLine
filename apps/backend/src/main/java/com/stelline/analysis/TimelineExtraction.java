@@ -15,12 +15,16 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.stelline.timeline.domain.TimelineCategory;
 
 import tools.jackson.databind.JsonNode;
 
 final class TimelineExtraction {
 
+    private static final Logger log = LoggerFactory.getLogger(TimelineExtraction.class);
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final Pattern CLOCK = Pattern.compile(
             "(?<!\\d)(?:(오전|오후|AM|PM)\\s*)?([01]?\\d|2[0-3])\\s*"
@@ -31,6 +35,8 @@ final class TimelineExtraction {
             "(?<!\\d)(\\d{4})\\s*(?:년|[./-])\\s*(\\d{1,2})"
             + "\\s*(?:월|[./-])\\s*(\\d{1,2})(?!\\d)");
     private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
+    private static final Pattern COLON_OFFSET = Pattern.compile("^(.*T.*)([+-])(\\d{1,2}):(\\d{1,2})$");
+    private static final Pattern COMPACT_OFFSET = Pattern.compile("^(.*T.*)([+-])(\\d{2})(\\d{2})$");
 
     private TimelineExtraction() {
     }
@@ -47,19 +53,21 @@ final class TimelineExtraction {
     }
 
     private static Optional<Candidate> candidate(JsonNode event, String source) {
+        String title = event.path("displayTitle").asText("").strip();
+        String startText = event.path("startsAt").asText("").strip();
+        String endText = event.path("endsAt").asText("").strip();
         try {
-            String title = event.path("displayTitle").asText("").strip();
             String quote = event.path("evidence").asText("").strip();
             if (title.isEmpty() || title.length() > 200 || quote.isEmpty() || !normalize(source).contains(normalize(quote))
                     || !event.path("allDay").isBoolean()) {
+                log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
+                        title, startText, endText, "missing or invalid fields or evidence mismatch");
                 return Optional.empty();
             }
             var category = TimelineCategory.valueOf(event.path("category").asText(""));
             String datedEvidence = normalize(quote);
             var clocks = clocksIn(datedEvidence);
             boolean allDay = clocks.isEmpty();
-            String startText = event.path("startsAt").asText("").strip();
-            String endText = event.path("endsAt").asText("").strip();
             List<LocalTime> periodClocks = !endText.isEmpty() && clocks.size() == 2
                     ? List.copyOf(clocks) : List.of();
             Set<LocalTime> startClocks = periodClocks.isEmpty() ? clocks : Set.of(periodClocks.getFirst());
@@ -70,10 +78,15 @@ final class TimelineExtraction {
             Instant end = endText.isEmpty() ? null : asInstant(endText, endClocks, false);
             if (!supportsDate(start, datedEvidence)
                     || (end != null && (end.isBefore(start) || !supportsEndDate(start, end, datedEvidence)))) {
+                log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
+                        title, startText, endText, "date/endDate validation failed");
                 return Optional.empty();
             }
             return Optional.of(new Candidate(title, category, start, end, allDay, quote));
         } catch (IllegalArgumentException | DateTimeException ex) {
+            log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
+                    title, startText, endText,
+                    ex.getClass().getSimpleName() + ": " + ex.getMessage());
             return Optional.empty();
         }
     }
@@ -104,7 +117,7 @@ final class TimelineExtraction {
             inSeoul = stated;
         } else {
             try {
-                var offset = OffsetDateTime.parse(iso);
+                var offset = OffsetDateTime.parse(normalizeOffset(iso));
                 stated = offset.toLocalDateTime();
                 inSeoul = offset.atZoneSameInstant(SEOUL).toLocalDateTime();
             } catch (DateTimeParseException ex) {
@@ -125,6 +138,29 @@ final class TimelineExtraction {
             return stated.toLocalDate().atTime(clocks.iterator().next()).atZone(SEOUL).toInstant();
         }
         throw new IllegalArgumentException("No unambiguous time in the evidence");
+    }
+
+    private static String normalizeOffset(String iso) {
+        if (iso.length() == 10 || !iso.contains("T")) {
+            return iso;
+        }
+        var colon = COLON_OFFSET.matcher(iso);
+        if (colon.matches()) {
+            String hour = colon.group(3);
+            String minute = colon.group(4);
+            if (minute.equals("0")) {
+                return colon.group(1) + colon.group(2) + String.format("%02d:00", Integer.parseInt(hour));
+            }
+            if (minute.length() == 2) {
+                return colon.group(1) + colon.group(2) + String.format("%02d:%s", Integer.parseInt(hour), minute);
+            }
+            return iso;
+        }
+        var compact = COMPACT_OFFSET.matcher(iso);
+        if (compact.matches()) {
+            return compact.group(1) + compact.group(2) + compact.group(3) + ":" + compact.group(4);
+        }
+        return iso;
     }
 
     private static Set<LocalTime> clocksIn(String quote) {
