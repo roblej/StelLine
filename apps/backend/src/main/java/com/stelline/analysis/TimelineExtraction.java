@@ -1,5 +1,6 @@
 package com.stelline.analysis;
 
+import java.text.Normalizer;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -34,6 +35,7 @@ final class TimelineExtraction {
     private static final Pattern FULL_DATE = Pattern.compile(
             "(?<!\\d)(\\d{4})\\s*(?:년|[./-])\\s*(\\d{1,2})"
             + "\\s*(?:월|[./-])\\s*(\\d{1,2})(?!\\d)");
+    private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
     private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
     private static final Pattern COLON_OFFSET = Pattern.compile("^(.*T.*)([+-])(\\d{1,2}):(\\d{1,2})$");
     private static final Pattern COMPACT_OFFSET = Pattern.compile("^(.*T.*)([+-])(\\d{2})(\\d{2})$");
@@ -98,7 +100,9 @@ final class TimelineExtraction {
     }
 
     private static String normalize(String text) {
-        return WHITESPACE.matcher(text).replaceAll(" ");
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFC);
+        normalized = INVISIBLE.matcher(normalized).replaceAll("");
+        return WHITESPACE.matcher(normalized).replaceAll(" ");
     }
 
     private static Instant recoverSingleDate(String quote, String endText, Set<LocalTime> clocks) {

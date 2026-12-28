@@ -26,6 +26,8 @@ public class NaverCafeArticleDetailService {
     private static final Pattern BLOCK_TAG =
             Pattern.compile("(?i)<\\s*/?\\s*(p|div|br|li|tr|h[1-6])[^>]*>");
     private static final Pattern TAG = Pattern.compile("(?s)<[^>]+>");
+    private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
+    private static final Pattern HORIZONTAL_SPACE = Pattern.compile("[ \\t\\p{Zs}]+");
 
     private final RestClient restClient;
     private final RestClient browser;
@@ -137,9 +139,10 @@ public class NaverCafeArticleDetailService {
     private String htmlToText(String html) {
         String withLineBreaks = BLOCK_TAG.matcher(html).replaceAll("\n");
         String withoutTags = TAG.matcher(withLineBreaks).replaceAll("");
-        return HtmlUtils.htmlUnescape(withoutTags)
-                .replace("\u200b", "")
-                .replaceAll("[ \\t]+", " ")
+        String unescaped = HtmlUtils.htmlUnescape(withoutTags);
+        String visible = INVISIBLE.matcher(unescaped).replaceAll("");
+        String spaced = HORIZONTAL_SPACE.matcher(visible).replaceAll(" ");
+        return spaced
                 .replaceAll("\\n{3,}", "\n\n")
                 .trim();
     }

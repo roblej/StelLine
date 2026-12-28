@@ -147,6 +147,23 @@ class NaverCafeArticleDetailServiceTest {
                 .isEqualTo(1.0);
     }
 
+    @Test
+    void cleansInvisibleCharactersAndNbspWhilePreservingParagraphBreaks() {
+        expectNaverUnauthorized();
+        browserResponse.set(new BrowserResponse(200, """
+                {"result":{"article":{
+                  "subject":"제목",
+                  "contentHtml":"<p>첫\\u200b문단&nbsp;입니다\\ufeff</p><p>둘째&nbsp;\\u2060문단</p>",
+                  "writer":{"nick":"작성자"}
+                }}}
+                """));
+
+        var article = service.fetch(CAFE_ID, ARTICLE_ID);
+
+        assertThat(article).isPresent();
+        assertThat(article.get().body()).isEqualTo("첫문단 입니다\n\n둘째 문단");
+    }
+
     private void expectNaverUnauthorized() {
         naverServer.expect(requestTo(org.hamcrest.Matchers.containsString(
                         "/cafes/" + CAFE_ID + "/articles/" + ARTICLE_ID)))
