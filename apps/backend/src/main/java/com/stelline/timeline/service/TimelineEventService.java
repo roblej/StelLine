@@ -2,10 +2,14 @@ package com.stelline.timeline.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -13,6 +17,8 @@ import org.springframework.util.StringUtils;
 import com.stelline.notice.repository.NoticeRepository;
 import com.stelline.timeline.domain.TimelineEvent;
 import com.stelline.timeline.domain.TimelineEventStatus;
+import com.stelline.timeline.dto.AdminTimelineEventCounts;
+import com.stelline.timeline.dto.AdminTimelineEventPageResponse;
 import com.stelline.timeline.dto.PublishTimelineEventRequest;
 import com.stelline.timeline.dto.RejectTimelineEventRequest;
 import com.stelline.timeline.dto.TimelineEventResponse;
@@ -56,11 +62,50 @@ public class TimelineEventService {
     }
 
     @Transactional(readOnly = true)
-    public List<TimelineEventResponse> findAllForAdmin() {
-        return timelineEventRepository.findAllForAdmin()
-                .stream()
-                .map(TimelineEventResponse::from)
-                .toList();
+    public AdminTimelineEventPageResponse findPageForAdmin(
+            TimelineEventStatus status,
+            int page,
+            int size
+    ) {
+        Page<TimelineEvent> pageResult = timelineEventRepository
+                .findPageForAdminByStatus(status, PageRequest.of(page, size));
+        if (page > 0
+                && pageResult.getContent().isEmpty()
+                && pageResult.getTotalPages() > 0) {
+            int lastPage = pageResult.getTotalPages() - 1;
+            pageResult = timelineEventRepository.findPageForAdminByStatus(
+                    status,
+                    PageRequest.of(lastPage, size)
+            );
+        }
+        return new AdminTimelineEventPageResponse(
+                pageResult.getContent().stream()
+                        .map(TimelineEventResponse::from)
+                        .toList(),
+                pageResult.getNumber(),
+                pageResult.getSize(),
+                pageResult.getTotalElements(),
+                pageResult.getTotalPages(),
+                countAll()
+        );
+    }
+
+    private AdminTimelineEventCounts countAll() {
+        Map<TimelineEventStatus, Long> counts = new EnumMap<>(TimelineEventStatus.class);
+        long total = 0L;
+        for (var projection : timelineEventRepository.countAllGroupedByStatus()) {
+            counts.put(projection.getStatus(), projection.getCount());
+            total += projection.getCount();
+        }
+        long draft = counts.getOrDefault(TimelineEventStatus.DRAFT, 0L);
+        long published = counts.getOrDefault(TimelineEventStatus.PUBLISHED, 0L);
+        long rejected = counts.getOrDefault(TimelineEventStatus.REJECTED, 0L);
+        return new AdminTimelineEventCounts(
+                total,
+                draft,
+                published,
+                rejected
+        );
     }
 
     @Transactional

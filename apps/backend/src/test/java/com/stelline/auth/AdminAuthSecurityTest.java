@@ -139,4 +139,39 @@ class AdminAuthSecurityTest {
         assertThat(rotatedSession).isNotNull();
         assertThat(rotatedSession.getId()).isNotEqualTo(beforeSessionId);
     }
+
+    @Test
+    void invalidAdminTimelinePaginationParamsReturnBadRequest() throws Exception {
+        MvcResult loginResult = mockMvc.perform(post("/api/v1/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"" + TEST_ADMIN_PASSWORD + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        MockHttpSession session = (MockHttpSession) loginResult.getRequest().getSession(false);
+
+        mockMvc.perform(get("/api/v1/admin/timeline-events")
+                        .param("page", "-1")
+                        .session(session))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/admin/timeline-events")
+                        .param("size", "0")
+                        .session(session))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/admin/timeline-events")
+                        .param("size", "101")
+                        .session(session))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/admin/timeline-events")
+                        .param("status", "DRAFT")
+                        .param("page", "0")
+                        .param("size", "10")
+                        .session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(10))
+                .andExpect(jsonPath("$.counts.total").exists());
+    }
 }

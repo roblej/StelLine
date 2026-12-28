@@ -4,6 +4,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -24,13 +27,37 @@ public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Lo
             TimelineEventStatus status
     );
 
+    @EntityGraph(attributePaths = "notice")
+    @Query(
+            value = """
+                    SELECT event
+                    FROM TimelineEvent event
+                    WHERE event.status = :status
+                    ORDER BY event.startsAt ASC NULLS LAST, event.id ASC
+                    """,
+            countQuery = """
+                    SELECT COUNT(event)
+                    FROM TimelineEvent event
+                    WHERE event.status = :status
+                    """
+    )
+    Page<TimelineEvent> findPageForAdminByStatus(
+            @Param("status") TimelineEventStatus status,
+            Pageable pageable
+    );
+
     @Query("""
-            SELECT event
+            SELECT event.status AS status, COUNT(event) AS count
             FROM TimelineEvent event
-            JOIN FETCH event.notice
-            ORDER BY event.startsAt ASC NULLS LAST, event.id ASC
+            GROUP BY event.status
             """)
-    List<TimelineEvent> findAllForAdmin();
+    List<StatusCountProjection> countAllGroupedByStatus();
+
+    interface StatusCountProjection {
+        TimelineEventStatus getStatus();
+
+        long getCount();
+    }
 
     @Query("""
             SELECT event
