@@ -69,6 +69,77 @@ class TimelineExtractionTest {
         assertThat(candidates.getFirst().start()).isEqualTo(Instant.parse("2026-12-29T15:00:00Z"));
     }
 
+    @Test
+    void extractsAndNormalizesDescription() {
+        var candidates = validate("""
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "description":"  스텔라이브 채널에서\\n연말 공연을\\t생중계합니다.  ",
+                  "category":"BROADCAST",
+                  "startsAt":"2026-12-30T18:00:00+09:00",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """);
+
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.getFirst().description())
+                .isEqualTo("스텔라이브 채널에서 연말 공연을 생중계합니다.");
+        assertThat(candidates.getFirst().evidence()).isEqualTo("12월 30일 오후 6시");
+    }
+
+    @Test
+    void fallsBackToEvidenceWhenDescriptionIsMissingOrBlank() {
+        var missing = validate("""
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "category":"OTHER",
+                  "startsAt":"2026-12-30T18:00:00+09:00",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """);
+        var blank = validate("""
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "description":"   ",
+                  "category":"OTHER",
+                  "startsAt":"2026-12-30T18:00:00+09:00",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """);
+
+        assertThat(missing).singleElement()
+                .satisfies(candidate -> assertThat(candidate.description()).isEqualTo("12월 30일 오후 6시"));
+        assertThat(blank).singleElement()
+                .satisfies(candidate -> assertThat(candidate.description()).isEqualTo("12월 30일 오후 6시"));
+    }
+
+    @Test
+    void truncatesOverlyLongDescriptionWithoutDroppingCandidate() {
+        String longDescription = "가".repeat(600);
+        var candidates = validate("""
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "description":"%s",
+                  "category":"OTHER",
+                  "startsAt":"2026-12-30T18:00:00+09:00",
+                  "endsAt":"",
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """.formatted(longDescription));
+
+        assertThat(candidates).singleElement().satisfies(candidate -> {
+            assertThat(candidate.description()).hasSize(500);
+            assertThat(candidate.description()).isEqualTo("가".repeat(500));
+        });
+    }
+
     private List<TimelineExtraction.Candidate> validate(String output) {
         return validate(output, "12월 30일 오후 6시 연말 공연");
     }

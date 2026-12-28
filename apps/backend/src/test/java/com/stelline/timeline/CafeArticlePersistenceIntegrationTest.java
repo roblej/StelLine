@@ -342,6 +342,100 @@ class CafeArticlePersistenceIntegrationTest {
     }
 
     @Test
+    void persistsCandidateDescriptionInsteadOfEvidence() {
+        var article = new CafeNoticeArticle(11, "연말 공연", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/11");
+        String body = "12월 30일 오후 6시 연말 공연이 열립니다.";
+        String output = """
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "description":"스텔라이브 채널에서 연말 공연을 생중계합니다.",
+                  "category":"BROADCAST",
+                  "startsAt":"2026-12-30T18:00:00+09:00",
+                  "endsAt":null,
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """;
+        String hash = "f".repeat(64);
+        jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
+                hash, article.title());
+
+        analysis.complete(hash, 31763278, true, article, body, mapper.readTree(output), output);
+
+        var notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(31763278, 11).orElseThrow();
+        assertThat(timelineEventRepository.findAllByNoticeOrderById(notice)).singleElement()
+                .satisfies(event -> assertThat(event.getDescription())
+                        .isEqualTo("스텔라이브 채널에서 연말 공연을 생중계합니다."));
+    }
+
+    @Test
+    void revalidatesLegacyDescriptionMatchingEvidence() {
+        var article = new CafeNoticeArticle(12, "연말 공연", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/12");
+        String body = "12월 30일 오후 6시 연말 공연이 열립니다.";
+        String output = """
+                {"events":[{
+                  "displayTitle":"연말 공연",
+                  "description":"스텔라이브 채널에서 연말 공연을 생중계합니다.",
+                  "category":"BROADCAST",
+                  "startsAt":"2026-12-30T18:00:00+09:00",
+                  "endsAt":null,
+                  "allDay":false,
+                  "evidence":"12월 30일 오후 6시"
+                }]}
+                """;
+        String hash = "1".repeat(64);
+        jdbc.update("INSERT INTO cafe_analysis_job (payload_hash, article_title) VALUES (?, ?)",
+                hash, article.title());
+        var legacyOutput = mapper.readTree(output.replace(
+                "스텔라이브 채널에서 연말 공연을 생중계합니다.", "12월 30일 오후 6시"));
+        analysis.complete(hash, 31763278, true, article, body, legacyOutput, legacyOutput.toString());
+
+        assertThat(analysis.revalidate(31763278, 12, mapper.readTree(output))).isZero();
+        var notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(31763278, 12).orElseThrow();
+        assertThat(timelineEventRepository.findAllByNoticeOrderById(notice)).singleElement()
+                .satisfies(event -> assertThat(event.getDescription()).isEqualTo("12월 30일 오후 6시"));
+    }
+
+    @Test
+    void doesNotDeduplicateDistinctSameDayEventsSharingGeneratedDescription() {
+        var article = new CafeNoticeArticle(13, "연말 방송", "", "작성자", DISCOVERED_AT,
+                "https://cafe.naver.com/tokenreffast/13");
+        String body = "2026년 12월 30일 오후 6시 첫 번째 방송이 생중계됩니다. "
+                + "2026년 12월 30일 오후 8시 두 번째 방송이 생중계됩니다.";
+        String empty = "{\"events\":[]}";
+        analysis.complete("2".repeat(64), 31763278, true, article, body,
+                mapper.readTree(empty), empty);
+        var output = mapper.readTree("""
+                {"events":[
+                  {"displayTitle":"첫 번째 방송",
+                   "description":"공식 채널에서 생중계됩니다.",
+                   "category":"BROADCAST",
+                   "startsAt":"2026-12-30T18:00:00+09:00",
+                   "endsAt":null,"allDay":false,
+                   "evidence":"2026년 12월 30일 오후 6시 첫 번째 방송"},
+                  {"displayTitle":"두 번째 방송",
+                   "description":"공식 채널에서 생중계됩니다.",
+                   "category":"BROADCAST",
+                   "startsAt":"2026-12-30T20:00:00+09:00",
+                   "endsAt":null,"allDay":false,
+                   "evidence":"2026년 12월 30일 오후 8시 두 번째 방송"}
+                ]}
+                """);
+
+        assertThat(analysis.revalidate(31763278, 13, output)).isEqualTo(2);
+        var notice = noticeRepository.findBySourceCafeIdAndSourceArticleId(31763278, 13).orElseThrow();
+        var scheduled = timelineEventRepository.findAllByNoticeOrderById(notice).stream()
+                .filter(event -> event.getStartsAt() != null).toList();
+        assertThat(scheduled)
+                .hasSize(2)
+                .extracting(event -> event.getStartsAt())
+                .containsExactly(Instant.parse("2026-12-30T09:00:00Z"),
+                        Instant.parse("2026-12-30T11:00:00Z"));
+    }
+
+    @Test
     void doesNotRestoreANoticeAfterItsUnscheduledDraftWasRejected() {
         var article = new CafeNoticeArticle(8, "신곡 발매", "", "작성자", DISCOVERED_AT,
                 "https://cafe.naver.com/tokenreffast/8");

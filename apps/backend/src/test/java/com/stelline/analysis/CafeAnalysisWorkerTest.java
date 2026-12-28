@@ -143,7 +143,9 @@ class CafeAnalysisWorkerTest {
 
             assertThat(requestBody.get())
                     .contains("Title: 제목")
-                    .contains("Published: " + Instant.ofEpochMilli(POSTED_AT));
+                    .contains("Published: " + Instant.ofEpochMilli(POSTED_AT))
+                    .contains("displayTitle, description")
+                    .contains("존댓말");
             verify(persistence).complete(eq(job.hash()), eq(TEST_CAFE_ID), eq(true), any(),
                     eq(""), any(), anyString());
             assertThat(registry.get("stelline.analysis.jobs.processed")

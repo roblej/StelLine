@@ -82,7 +82,13 @@ final class TimelineExtraction {
                         title, startText, endText, "date/endDate validation failed");
                 return Optional.empty();
             }
-            return Optional.of(new Candidate(title, category, start, end, allDay, quote));
+            String description = normalize(event.path("description").asText("").strip()).strip();
+            if (description.isEmpty()) {
+                description = quote;
+            } else if (description.length() > 500) {
+                description = description.substring(0, 500).strip();
+            }
+            return Optional.of(new Candidate(title, description, category, start, end, allDay, quote));
         } catch (IllegalArgumentException | DateTimeException ex) {
             log.debug("Rejecting timeline candidate: title='{}', startsAt='{}', endsAt='{}', reason={}",
                     title, startText, endText,
@@ -213,7 +219,7 @@ final class TimelineExtraction {
         return false;
     }
 
-    record Candidate(String title, TimelineCategory category, Instant start, Instant end,
+    record Candidate(String title, String description, TimelineCategory category, Instant start, Instant end,
                      boolean allDay, String evidence) {
     }
 }

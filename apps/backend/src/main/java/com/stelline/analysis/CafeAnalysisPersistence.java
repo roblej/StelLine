@@ -82,14 +82,17 @@ public class CafeAnalysisPersistence {
             boolean represented = existing.stream().anyMatch(event -> event.getStartsAt() != null
                     && candidate.start().atZone(zone).toLocalDate()
                             .equals(event.getStartsAt().atZone(zone).toLocalDate())
-                    && (candidate.evidence().equals(event.getDescription())
+                    && ((candidate.category() == event.getCategory()
+                            && candidate.start().equals(event.getStartsAt())
+                            && candidate.description().equals(event.getDescription()))
+                        || candidate.evidence().equals(event.getDescription())
                         || (candidate.category() == event.getCategory()
                             && candidate.title().equals(event.getDisplayTitle()))));
             if (represented) {
                 continue;
             }
             var event = TimelineEvent.draft(notice, candidate.title());
-            event.updateDetails(candidate.title(), candidate.evidence(), candidate.category(),
+            event.updateDetails(candidate.title(), candidate.description(), candidate.category(),
                     candidate.start(), candidate.end(), candidate.allDay(), null, null);
             existing.add(timeline.save(event));
             count++;
@@ -113,7 +116,7 @@ public class CafeAnalysisPersistence {
                             && e.getStartsAt() == null && e.getCategory() == null
                             && notice.getSourceTitle().equals(e.getDisplayTitle()))
                     .findFirst().orElseGet(() -> TimelineEvent.draft(notice, candidate.title()));
-            event.updateDetails(candidate.title(), candidate.evidence(), candidate.category(),
+            event.updateDetails(candidate.title(), candidate.description(), candidate.category(),
                     candidate.start(), candidate.end(), candidate.allDay(), null, null);
             if (event.getId() == null) {
                 existing.add(timeline.save(event));
