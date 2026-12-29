@@ -13,9 +13,11 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.http.HttpStatus;
+import com.stelline.auth.filter.CollectorTokenAuthFilter;
 import tools.jackson.databind.json.JsonMapper;
 
 
@@ -34,7 +36,11 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper jsonMapper) throws Exception {
+    SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            JsonMapper jsonMapper,
+            CollectorAuthProperties collectorAuthProperties
+    ) throws Exception {
         return http
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -58,6 +64,10 @@ public class SecurityConfig {
                                                          "/api/v1/naver/**").hasRole("ADMIN")
                                         .anyRequest().denyAll()
                                         )
+                .addFilterBefore(
+                        new CollectorTokenAuthFilter(collectorAuthProperties, jsonMapper),
+                        UsernamePasswordAuthenticationFilter.class
+                )
                 .exceptionHandling(ex -> ex
                                .authenticationEntryPoint((request, response, authException) -> {
                                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

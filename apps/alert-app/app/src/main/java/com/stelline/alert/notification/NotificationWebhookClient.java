@@ -23,6 +23,14 @@ public final class NotificationWebhookClient {
     }
 
     public static DeliveryResult send(String serverBaseUrl, JSONObject payload) {
+        return send(serverBaseUrl, payload, "");
+    }
+
+    public static DeliveryResult send(
+            String serverBaseUrl,
+            JSONObject payload,
+            String apiToken
+    ) {
         if (serverBaseUrl == null || serverBaseUrl.trim().isEmpty()) {
             return DeliveryResult.skipped("서버 주소가 설정되지 않았습니다.");
         }
@@ -40,6 +48,12 @@ public final class NotificationWebhookClient {
                     "application/json; charset=UTF-8"
             );
             connection.setRequestProperty("Accept", "application/json");
+            if (apiToken != null && !apiToken.trim().isEmpty()) {
+                connection.setRequestProperty(
+                        "Authorization",
+                        "Bearer " + apiToken.trim()
+                );
+            }
 
             byte[] requestBody = payload.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(requestBody.length);

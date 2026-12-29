@@ -62,7 +62,7 @@ public final class FailedNotificationRetryWorker {
             return;
         }
 
-        String serverBaseUrl = CollectorPreferences.load(context).serverBaseUrl;
+        CollectorPreferences.Settings settings = CollectorPreferences.load(context);
         List<JSONObject> remaining = new ArrayList<>();
 
         for (JSONObject entry : pending) {
@@ -79,7 +79,11 @@ public final class FailedNotificationRetryWorker {
             }
 
             NotificationWebhookClient.DeliveryResult result =
-                    NotificationWebhookClient.send(serverBaseUrl, payload);
+                    NotificationWebhookClient.send(
+                            settings.serverBaseUrl,
+                            payload,
+                            settings.apiToken
+                    );
 
             if ("SUCCEEDED".equals(result.status)) {
                 CollectorTelemetryStore.recordSendSuccess(context);

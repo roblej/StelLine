@@ -34,6 +34,8 @@ stelline:
     hash-salt: ${VISITOR_HASH_SALT:stelline-default-visitor-salt}
     retention-days: ${VISITOR_RETENTION_DAYS:90}
     timezone: ${VISITOR_TIMEZONE:Asia/Seoul}
+  collector:
+    api-token: ${COLLECTOR_API_TOKEN:}
   naver:
     client-id: ${NAVER_CLIENT_ID:}
     client-secret: ${NAVER_CLIENT_SECRET:}

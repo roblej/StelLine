@@ -113,7 +113,7 @@ public final class DeviceHeartbeatWorker {
     private void sendHeartbeatSafely() {
         try {
             lastHeartbeatAttemptAt.set(System.currentTimeMillis());
-            String serverBaseUrl = CollectorPreferences.load(context).serverBaseUrl;
+            CollectorPreferences.Settings settings = CollectorPreferences.load(context);
             int pendingRetryCount = FailedNotificationStore.count(context);
             JSONObject snapshot = CollectorTelemetryStore.snapshot(
                     context,
@@ -121,7 +121,11 @@ public final class DeviceHeartbeatWorker {
                     pendingRetryCount,
                     appVersion()
             );
-            boolean delivered = DeviceHeartbeatClient.send(serverBaseUrl, snapshot);
+            boolean delivered = DeviceHeartbeatClient.send(
+                    settings.serverBaseUrl,
+                    snapshot,
+                    settings.apiToken
+            );
             if (delivered) {
                 Log.d(TAG, "Heartbeat delivered for "
                         + snapshot.optString("deviceId"));

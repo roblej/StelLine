@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     private EditText cafeKeywordInput;
     private EditText authorKeywordInput;
     private EditText serverBaseUrlInput;
+    private EditText collectorApiTokenInput;
     private TextView emptyLogs;
     private LinearLayout logContainer;
     private boolean receiverRegistered;
@@ -90,6 +91,7 @@ public final class MainActivity extends Activity {
         cafeKeywordInput = findViewById(R.id.cafe_keyword_input);
         authorKeywordInput = findViewById(R.id.author_keyword_input);
         serverBaseUrlInput = findViewById(R.id.server_base_url_input);
+        collectorApiTokenInput = findViewById(R.id.collector_api_token_input);
         emptyLogs = findViewById(R.id.empty_logs);
         logContainer = findViewById(R.id.log_container);
     }
@@ -112,6 +114,7 @@ public final class MainActivity extends Activity {
         cafeKeywordInput.setText(settings.cafeKeyword);
         authorKeywordInput.setText(settings.authorKeyword);
         serverBaseUrlInput.setText(settings.serverBaseUrl);
+        collectorApiTokenInput.setText(settings.apiToken);
     }
 
     private void saveSettings() {
@@ -125,7 +128,8 @@ public final class MainActivity extends Activity {
                 sourcePackages,
                 cafeKeywordInput.getText().toString(),
                 authorKeywordInput.getText().toString(),
-                serverBaseUrlInput.getText().toString()
+                serverBaseUrlInput.getText().toString(),
+                collectorApiTokenInput.getText().toString()
         );
         CollectorPreferences.save(this, settings);
         Toast.makeText(this, R.string.filter_saved, Toast.LENGTH_SHORT).show();

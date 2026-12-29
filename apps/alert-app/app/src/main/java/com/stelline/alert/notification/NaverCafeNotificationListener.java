@@ -101,7 +101,8 @@ public final class NaverCafeNotificationListener extends NotificationListenerSer
                 } else {
                     delivery = NotificationWebhookClient.send(
                             settings.serverBaseUrl,
-                            payload
+                            payload,
+                            settings.apiToken
                     );
                     if ("SUCCEEDED".equals(delivery.status)) {
                         CollectorTelemetryStore.recordSendSuccess(
