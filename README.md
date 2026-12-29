@@ -49,7 +49,7 @@ flowchart TB
 
         subgraph Compose["Docker Compose 내부 네트워크"]
             Cloudflared["cloudflared<br/>(public 프로필)"]
-            Nginx["Nginx<br/>public-proxy · allowlist · rate limit<br/>HSTS · CSP Report-Only"]
+            Nginx["Nginx<br/>public-proxy · allowlist · rate limit<br/>HSTS · CSP"]
             Web["Next.js Web<br/>공개 타임라인 · /admin<br/>(TAILSCALE_IP:3100)"]
             Backend["Spring Boot Backend<br/>인증 · 공지 수집 · LLM 분석 · 방문자 집계<br/>(TAILSCALE_IP:8080)"]
             DB[("PostgreSQL<br/>(TAILSCALE_IP:5432)")]

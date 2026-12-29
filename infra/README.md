@@ -250,7 +250,7 @@ sudo loginctl enable-linger "$USER"
 
 - Cloudflare Zero Trust → **Networks → Tunnels**에서 터널을 만들고 Public Hostname의 Service 대상을 `http://public-proxy:80`으로 지정합니다.
 - `public-proxy`는 `/`, `/_next/static/`, `/favicon.ico`, `/icon.svg`, `/robots.txt`, `/api/v1/timeline-events`(GET/HEAD), `POST /api/v1/visits`와 `/healthz`만 허용하고 나머지는 404로 차단합니다. `/robots.txt`와 `/favicon.ico`는 일반 브라우저·크롤러 요청을 위해 allowlist에 포함되어 있습니다(현재 `apps/web`은 `icon.svg`를 제공). `/admin`, `/api/v1/admin/*`, `/api/v1/notifications/*`, `/api/v1/naver/*`, `/actuator/*`는 계속 Tailscale에서만 접근할 수 있습니다.
-- `infra/public-proxy/nginx.conf`는 공개 경로별 요청 속도 제한(`public_page` 10r/s, `public_api` 20r/s, `public_visit` 2r/s, 초과 시 `429`)을 적용하고, HSTS·CSP(Report-Only)·`X-Frame-Options: DENY`·`X-Content-Type-Options: nosniff`·`Referrer-Policy`·`Permissions-Policy` 보안 헤더와 `server_tokens off`를 설정합니다.
+- `infra/public-proxy/nginx.conf`는 공개 경로별 요청 속도 제한(`public_page` 10r/s, `public_api` 20r/s, `public_visit` 2r/s, 초과 시 `429`)을 적용하고, HSTS·CSP·`X-Frame-Options: DENY`·`X-Content-Type-Options: nosniff`·`Referrer-Policy`·`Permissions-Policy` 보안 헤더와 `server_tokens off`를 설정합니다.
 - `compose.prod.yml`은 `COLLECTOR_API_TOKEN`이 비어 있으면 `${COLLECTOR_API_TOKEN:?...}` 검증으로 기동을 즉시 실패시킵니다. `SESSION_COOKIE_SECURE`는 기본 `false`(Tailscale 내부 HTTP 관리자 접속 유지용)이며, HTTPS로 직접 서비스할 때만 `true`로 덮어씁니다(`infra/env/.env.example` 참고).
 - `Frontend CI/CD`는 `infra/compose.prod.yml`과 `infra/public-proxy/`를 서버에 동기화하며, `public` 프로필이 활성화된 서버에서는 `public-proxy`를 `--force-recreate`로 재생성하고 `cloudflared`를 갱신합니다.
 - `bootstrap.sh`는 `monitoring` 프로필의 Grafana/Discord 비밀값과 `public` 프로필의 `CLOUDFLARE_TUNNEL_TOKEN`이 비어 있으면 스택 기동 전에 오류로 중단합니다.
