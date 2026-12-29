@@ -109,26 +109,24 @@ flowchart TB
 - **테스트**: 외부 Naver 인증 없이 모의 응답과 H2 기반 통합 테스트로 수집·분석·인증·타임라인 흐름을 검증합니다.
 - **모니터링**: `/actuator/prometheus` 지표를 Prometheus로 수집하고 Grafana 대시보드와 Discord 경보로 세션 만료·수집기 침묵 등을 감지합니다.
 
-## 빠른 시작 및 테스트
+## 빠른 검증 (테스트 · 빌드)
 
-### 백엔드 테스트 실행 (Java 21)
+아래 명령은 **저장소 루트**에서 실행하며, 외부 네이버 인증이나 PostgreSQL 없이 바로 검증할 수 있습니다.
 
-외부 네이버 인증이나 PostgreSQL 없이 모의 응답과 H2 인메모리 DB로 통합 테스트를 바로 실행할 수 있습니다.
-
-```bash
-cd apps/backend
-./gradlew test
-```
-
-### 프론트엔드 로컬 실행 (Node.js 22)
+### 백엔드 통합 테스트 (Java 21 · H2)
 
 ```bash
-cd apps/web
-npm ci
-npm run dev
+(cd apps/backend && ./gradlew test)
 ```
 
-PostgreSQL 실행, 환경 변수(`.env`), Ollama 연동 및 운영 배포 방법은 아래 모듈별 문서를 참고하세요.
+### 프론트엔드 빌드 확인 (Node.js 22)
+
+```bash
+(cd apps/web && npm ci && npm run build)
+```
+
+> 프론트엔드 개발 서버(`npm run dev`)를 로컬에서 실행하려면 백엔드(`http://localhost:8080`)가 함께 실행 중이어야 합니다.  
+> PostgreSQL 실행, 환경 변수(`.env`), Ollama 연동 및 운영 배포 방법은 아래 모듈별 문서를 참고하세요.
 
 ## 저장소 구조
 
