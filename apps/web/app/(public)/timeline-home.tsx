@@ -327,7 +327,7 @@ export default function TimelineHome() {
           <p className="eyebrow"><span className="eyebrow-dot" />STELLIVE FAN TIMELINE</p>
           <h1>스텔라이브 타임라인</h1>
           <p className="hero-sub">
-            스텔라이브 멤버들의 방송·공지·이벤트 일정을 한눈에 확인하세요.
+            스텔라이브의 방송·공지·이벤트 일정을 한눈에 확인하세요.
           </p>
         </div>
         <div className="hero-meta">
@@ -458,7 +458,8 @@ export default function TimelineHome() {
       </div>
 
       <footer className="footer">
-        <span>STEL·LINE</span>
+        <span className="footer-brand">STEL·LINE</span>
+        <span className="footer-note">본 사이트는 스텔라이브(StelLive) 공식 사이트가 아닌 비공식 팬 사이트입니다.</span>
       </footer>
     </main>
 

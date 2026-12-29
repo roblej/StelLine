@@ -660,13 +660,24 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 16px;
+  margin-top: 24px;
   padding: 18px clamp(20px, 5vw, 56px) 28px;
+  border-top: 1px solid rgba(124, 140, 180, 0.16);
   color: var(--muted);
   font-family: "DM Mono", monospace;
   font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+.footer-note {
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  line-height: 1.6;
+  text-transform: none;
+  opacity: 0.85;
 }
 
 /* Frosted-glass detail drawer */
