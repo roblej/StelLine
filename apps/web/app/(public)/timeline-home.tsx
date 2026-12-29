@@ -327,7 +327,7 @@ export default function TimelineHome() {
           <p className="eyebrow"><span className="eyebrow-dot" />STELLIVE FAN TIMELINE</p>
           <h1>스텔라이브 타임라인</h1>
           <p className="hero-sub">
-            스텔라이브의 방송·공지·이벤트 일정을 한눈에 확인하세요.
+            스텔라이브의 굿즈·행사·음원 발매 등 공식 공지 일정을 한눈에 확인하세요.
           </p>
         </div>
         <div className="hero-meta">
