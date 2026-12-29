@@ -28,6 +28,9 @@ public class VisitorMetrics {
     private final AtomicLong dailyViews = new AtomicLong(0L);
     private final AtomicLong dailyUnique = new AtomicLong(0L);
     private final AtomicLong dailyBotViews = new AtomicLong(0L);
+    private final AtomicLong cumulativeViews = new AtomicLong(0L);
+    private final AtomicLong cumulativeUnique = new AtomicLong(0L);
+    private final AtomicLong cumulativeBotViews = new AtomicLong(0L);
 
     @Autowired
     public VisitorMetrics(MeterRegistry registry, VisitorLogProperties properties) {
@@ -60,6 +63,15 @@ public class VisitorMetrics {
         Gauge.builder("stelline.visitor.daily.bot.views", this, VisitorMetrics::dailyBotViewsForToday)
                 .description("Bot page views today")
                 .register(registry);
+        Gauge.builder("stelline.visitor.cumulative.views", cumulativeViews, AtomicLong::get)
+                .description("Non-bot cumulative page views")
+                .register(registry);
+        Gauge.builder("stelline.visitor.cumulative.unique", cumulativeUnique, AtomicLong::get)
+                .description("Non-bot cumulative unique visitors (sum of daily unique visitors)")
+                .register(registry);
+        Gauge.builder("stelline.visitor.cumulative.bot.views", cumulativeBotViews, AtomicLong::get)
+                .description("Bot cumulative page views")
+                .register(registry);
     }
 
     private void registerCounter(String name, String botTag, String deviceTag) {
@@ -70,7 +82,7 @@ public class VisitorMetrics {
         );
     }
 
-    public void syncDailyCounts(
+    public synchronized void syncDailyCounts(
             LocalDate today,
             long dailyViews,
             long dailyUnique,
@@ -82,7 +94,17 @@ public class VisitorMetrics {
         this.dailyBotViews.set(dailyBotViews);
     }
 
-    public void recordVisit(
+    public synchronized void syncCumulativeCounts(
+            long cumulativeViews,
+            long cumulativeUnique,
+            long cumulativeBotViews
+    ) {
+        this.cumulativeViews.set(cumulativeViews);
+        this.cumulativeUnique.set(cumulativeUnique);
+        this.cumulativeBotViews.set(cumulativeBotViews);
+    }
+
+    public synchronized void recordVisit(
             LocalDate visitDate,
             DeviceType deviceType,
             boolean bot,
@@ -108,10 +130,13 @@ public class VisitorMetrics {
 
         if (bot) {
             dailyBotViews.incrementAndGet();
+            cumulativeBotViews.incrementAndGet();
         } else {
             dailyViews.incrementAndGet();
+            cumulativeViews.incrementAndGet();
             if (firstVisitToday) {
                 dailyUnique.incrementAndGet();
+                cumulativeUnique.incrementAndGet();
             }
         }
     }

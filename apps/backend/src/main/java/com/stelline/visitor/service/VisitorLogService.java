@@ -21,6 +21,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.stelline.visitor.config.VisitorLogProperties;
 import com.stelline.visitor.domain.DeviceType;
@@ -73,8 +75,7 @@ public class VisitorLogService {
     private final Clock clock;
     private final ZoneId zoneId;
     private final String hashSalt;
-
-    private volatile LocalDate lastSyncedDate;
+    private final Object metricsSyncLock = new Object();
 
     @Autowired
     public VisitorLogService(
@@ -131,9 +132,6 @@ public class VisitorLogService {
             String clientIp
     ) {
         LocalDate visitDate = currentDate();
-        if (!visitDate.equals(lastSyncedDate)) {
-            syncDailyCounts(visitDate);
-        }
 
         String path = normalizePath(rawPath);
         String referrer = normalizeText(rawReferrer);
@@ -163,12 +161,49 @@ public class VisitorLogService {
         );
         repository.save(entry);
 
-        visitorMetrics.recordVisit(
+        updateDailySummary(
+                visitDate,
+                classification.bot(),
+                firstVisitToday
+        );
+
+        recordMetricsAfterCommit(
                 visitDate,
                 classification.deviceType(),
                 classification.bot(),
                 firstVisitToday
         );
+    }
+
+    private void recordMetricsAfterCommit(
+            LocalDate visitDate,
+            DeviceType deviceType,
+            boolean bot,
+            boolean firstVisitToday
+    ) {
+        Runnable metricsUpdate = () -> {
+            synchronized (metricsSyncLock) {
+                visitorMetrics.recordVisit(
+                        visitDate,
+                        deviceType,
+                        bot,
+                        firstVisitToday
+                );
+            }
+        };
+
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            metricsUpdate.run();
+                        }
+                    }
+            );
+        } else {
+            metricsUpdate.run();
+        }
     }
 
     @Transactional
@@ -183,13 +218,67 @@ public class VisitorLogService {
         return deletedLogs;
     }
 
+    private void updateDailySummary(
+            LocalDate visitDate,
+            boolean bot,
+            boolean firstVisitToday
+    ) {
+        int viewsDelta = bot ? 0 : 1;
+        int uniqueDelta = (!bot && firstVisitToday) ? 1 : 0;
+        int botViewsDelta = bot ? 1 : 0;
+
+        jdbcTemplate.update(
+                "INSERT INTO visitor_daily_summary "
+                        + "(visit_date, views, unique_visitors, bot_views, updated_at) "
+                        + "VALUES (?, 0, 0, 0, CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING",
+                visitDate
+        );
+        jdbcTemplate.update(
+                "UPDATE visitor_daily_summary "
+                        + "SET views = views + ?, unique_visitors = unique_visitors + ?, "
+                        + "bot_views = bot_views + ?, updated_at = CURRENT_TIMESTAMP "
+                        + "WHERE visit_date = ?",
+                viewsDelta,
+                uniqueDelta,
+                botViewsDelta,
+                visitDate
+        );
+    }
+
     private void syncDailyCounts(LocalDate today) {
-        long dailyViews = repository.countByVisitDateAndBotFalse(today);
-        long dailyUnique =
-                repository.countDistinctVisitorsByVisitDateAndBotFalse(today);
-        long dailyBotViews = repository.countByVisitDateAndBotTrue(today);
-        visitorMetrics.syncDailyCounts(today, dailyViews, dailyUnique, dailyBotViews);
-        lastSyncedDate = today;
+        synchronized (metricsSyncLock) {
+            long dailyViews = repository.countByVisitDateAndBotFalse(today);
+            long dailyUnique =
+                    repository.countDistinctVisitorsByVisitDateAndBotFalse(today);
+            long dailyBotViews = repository.countByVisitDateAndBotTrue(today);
+            CumulativeCounts counts = loadCumulativeCounts();
+            visitorMetrics.syncDailyCounts(
+                    today,
+                    dailyViews,
+                    dailyUnique,
+                    dailyBotViews
+            );
+            visitorMetrics.syncCumulativeCounts(
+                    counts.views(),
+                    counts.uniqueVisitors(),
+                    counts.botViews()
+            );
+        }
+    }
+
+    private CumulativeCounts loadCumulativeCounts() {
+        CumulativeCounts counts = jdbcTemplate.queryForObject(
+                "SELECT COALESCE(SUM(views), 0), "
+                        + "COALESCE(SUM(unique_visitors), 0), "
+                        + "COALESCE(SUM(bot_views), 0) "
+                        + "FROM visitor_daily_summary",
+                (rs, rowNum) -> new CumulativeCounts(
+                        rs.getLong(1),
+                        rs.getLong(2),
+                        rs.getLong(3)
+                )
+        );
+        return counts == null ? new CumulativeCounts(0L, 0L, 0L) : counts;
     }
 
     private LocalDate currentDate() {
@@ -273,5 +362,8 @@ public class VisitorLogService {
     }
 
     private record Classification(DeviceType deviceType, boolean bot) {
+    }
+
+    private record CumulativeCounts(long views, long uniqueVisitors, long botViews) {
     }
 }

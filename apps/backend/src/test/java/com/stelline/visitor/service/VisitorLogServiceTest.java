@@ -3,8 +3,10 @@ package com.stelline.visitor.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -177,6 +179,68 @@ class VisitorLogServiceTest {
         verify(jdbcTemplate).update(
                 "DELETE FROM visitor_daily_unique WHERE visit_date < ?",
                 LocalDate.of(2026, 11, 29)
+        );
+    }
+
+    @Test
+    void incrementsCumulativeGaugesForHumanAndBotVisits() {
+        given(jdbcTemplate.update(anyString(), any(), any(), any())).willReturn(1, 0, 1, 0, 1);
+
+        VisitorLogService service = serviceAt(NOW);
+        service.recordVisit("/", null, DESKTOP_UA, "203.0.113.20");
+        service.recordVisit("/", null, DESKTOP_UA, "203.0.113.20");
+        service.recordVisit("/", null, "curl/8.0", "203.0.113.21");
+
+        assertThat(registry.get("stelline.visitor.cumulative.views").gauge().value())
+                .isEqualTo(2.0);
+        assertThat(registry.get("stelline.visitor.cumulative.unique").gauge().value())
+                .isEqualTo(1.0);
+        assertThat(registry.get("stelline.visitor.cumulative.bot.views").gauge().value())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    void resetsDailyGaugesOnMidnightRolloverButKeepsCumulativeGauges() {
+        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+        registry = new SimpleMeterRegistry();
+        metrics = new VisitorMetrics(registry, properties, clock);
+        metrics.syncDailyCounts(LocalDate.of(2026, 12, 29), 0, 0, 0);
+
+        metrics.recordVisit(LocalDate.of(2026, 12, 29), DeviceType.DESKTOP, false, true);
+        metrics.recordVisit(LocalDate.of(2026, 12, 29), DeviceType.BOT, true, true);
+        assertThat(registry.get("stelline.visitor.cumulative.views").gauge().value())
+                .isEqualTo(1.0);
+        assertThat(registry.get("stelline.visitor.cumulative.unique").gauge().value())
+                .isEqualTo(1.0);
+        assertThat(registry.get("stelline.visitor.cumulative.bot.views").gauge().value())
+                .isEqualTo(1.0);
+
+        metrics.recordVisit(LocalDate.of(2026, 12, 30), DeviceType.DESKTOP, false, true);
+
+        assertThat(registry.get("stelline.visitor.daily.views").gauge().value())
+                .isEqualTo(0.0);
+        assertThat(registry.get("stelline.visitor.daily.unique").gauge().value())
+                .isEqualTo(0.0);
+        assertThat(registry.get("stelline.visitor.daily.bot.views").gauge().value())
+                .isEqualTo(0.0);
+        assertThat(registry.get("stelline.visitor.cumulative.views").gauge().value())
+                .isEqualTo(2.0);
+        assertThat(registry.get("stelline.visitor.cumulative.unique").gauge().value())
+                .isEqualTo(2.0);
+        assertThat(registry.get("stelline.visitor.cumulative.bot.views").gauge().value())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    void doesNotDeleteVisitorDailySummaryWhenPurgingExpiredLogs() {
+        given(repository.deleteOlderThan(any())).willReturn(2);
+
+        VisitorLogService service = serviceAt(NOW);
+        service.purgeExpiredLogs();
+
+        verify(jdbcTemplate, never()).update(
+                contains("visitor_daily_summary"),
+                any(Object.class)
         );
     }
 
