@@ -5,7 +5,8 @@
 [![Web CI](https://github.com/roblej/StelLine/actions/workflows/web.yml/badge.svg)](https://github.com/roblej/StelLine/actions/workflows/web.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-공식 네이버 카페 공지에는 굿즈 판매·오프라인 행사·음원 발매 같은 기간성 일정이 흩어져 있어 마감 기한을 놓치기 쉽습니다. StelLine은 네이버 카페 새 공지 알림을 수집해 로컬 LLM으로 일정을 구조화하고, 관리자 검수를 거친 일정만 공개 타임라인에 노출하는 비공식 일정 서비스입니다.
+공식 네이버 카페 공지에는 굿즈 판매·오프라인 행사·음원 발매 같은 기간성 일정이 흩어져 있어 마감 기한을 놓치기 쉽습니다.<br />
+StelLine은 네이버 카페 새 공지 알림을 수집해 로컬 LLM으로 일정을 구조화하고, 관리자 검수를 거친 일정만 공개 타임라인에 노출하는 비공식 일정 서비스입니다.
 
 > **배포 서비스**: [https://stelline.date](https://stelline.date/)
 > **기여 범위**: 개인 프로젝트 · 백엔드, 웹, Android 수집기, 배포·모니터링 전 과정 설계 및 구현
