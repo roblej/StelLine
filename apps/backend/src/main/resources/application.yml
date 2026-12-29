@@ -30,6 +30,10 @@ management:
 stelline:
   admin:
     password-hash: ${ADMIN_PASSWORD_HASH:}
+  visitor:
+    hash-salt: ${VISITOR_HASH_SALT:stelline-default-visitor-salt}
+    retention-days: ${VISITOR_RETENTION_DAYS:90}
+    timezone: ${VISITOR_TIMEZONE:Asia/Seoul}
   naver:
     client-id: ${NAVER_CLIENT_ID:}
     client-secret: ${NAVER_CLIENT_SECRET:}
