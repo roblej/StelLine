@@ -8,7 +8,7 @@ import { categoryLabels } from '../shared/types';
 import MobileSchedule from './mobile-schedule';
 import {
   KST_OFFSET_MS, addDays, categoryClass, categoryOrder, dayDistance, ddayLabel,
-  eventEnd, eventStart, seoulDayFromKey, seoulDayKey, timeFormatter, todaySeoul, weekdays,
+  eventEnd, eventStart, seoulDayKey, timeFormatter, todaySeoul, weekdays,
 } from './schedule-utils';
 
 const MINIMUM_DAYS = 90;
@@ -89,10 +89,6 @@ export default function TimelineHome() {
   const [hoveredRange, setHoveredRange] = useState<HoverRange | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [mobileView, setMobileView] = useState<'calendar' | 'agenda'>('calendar');
-  const [selectedDateKey, setSelectedDateKey] = useState(() => seoulDayKey(todaySeoul()));
-  const [calYear, setCalYear] = useState(() => todaySeoul().getUTCFullYear());
-  const [calMonth, setCalMonth] = useState(() => todaySeoul().getUTCMonth());
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const suppressBarClickRef = useRef(false);
@@ -270,34 +266,19 @@ export default function TimelineHome() {
   };
 
   const handleTodayClick = () => {
-    if (scrollRef.current && scrollRef.current.clientWidth > 0) scrollToToday(true);
-    if (mobileView === 'agenda') {
+    if (window.matchMedia('(max-width: 768px)').matches) {
       const todayGroup = document.querySelector('[data-agenda-today="true"]');
-      if (todayGroup) todayGroup.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      else window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (todayGroup) {
+        todayGroup.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        const mobileSchedule = document.querySelector('.mobile-schedule');
+        if (mobileSchedule) mobileSchedule.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
     }
-    setSelectedDateKey(seoulDayKey(todayDate));
-    setCalYear(todayDate.getUTCFullYear());
-    setCalMonth(todayDate.getUTCMonth());
+    if (scrollRef.current && scrollRef.current.clientWidth > 0) scrollToToday(true);
   };
-
-  const handleSelectMobileDate = useCallback((key: string) => {
-    const date = seoulDayFromKey(key);
-    if (Number.isNaN(date.getTime())) return;
-    setSelectedDateKey(key);
-    setCalYear(date.getUTCFullYear());
-    setCalMonth(date.getUTCMonth());
-  }, []);
-
-  const handleShiftMonth = useCallback((delta: number) => {
-    const target = new Date(Date.UTC(calYear, calMonth + delta, 1));
-    const targetYear = target.getUTCFullYear();
-    const targetMonth = target.getUTCMonth();
-    setCalYear(targetYear);
-    setCalMonth(targetMonth);
-    const sameMonthAsToday = targetYear === todayDate.getUTCFullYear() && targetMonth === todayDate.getUTCMonth();
-    setSelectedDateKey(sameMonthAsToday ? seoulDayKey(todayDate) : seoulDayKey(target));
-  }, [calYear, calMonth, todayDate]);
 
   const hoverRange = (item: PlacedEvent) => setHoveredRange({ start: item.startIdx, end: item.endIdx });
   const clearHover = () => setHoveredRange(null);
@@ -336,26 +317,6 @@ export default function TimelineHome() {
         <div className="nav-right">
           <span className="nav-pill">Timeline</span>
           <div className="mobile-top-actions">
-            <div className="mobile-segmented" role="tablist" aria-label="보기 방식">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mobileView === 'calendar'}
-                className={`seg-btn${mobileView === 'calendar' ? ' active' : ''}`}
-                onClick={() => setMobileView('calendar')}
-              >
-                달력
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mobileView === 'agenda'}
-                className={`seg-btn${mobileView === 'agenda' ? ' active' : ''}`}
-                onClick={() => setMobileView('agenda')}
-              >
-                목록
-              </button>
-            </div>
             <button type="button" className="mobile-today-btn" onClick={handleTodayClick}>오늘</button>
           </div>
         </div>
@@ -398,13 +359,7 @@ export default function TimelineHome() {
           <MobileSchedule
             events={allCategoryFiltered}
             todayKey={todayKey}
-            view={mobileView}
-            selectedDateKey={selectedDateKey}
-            calYear={calYear}
-            calMonth={calMonth}
             selectedEventId={selected?.id ?? null}
-            onSelectDate={handleSelectMobileDate}
-            onShiftMonth={handleShiftMonth}
             onSelectEvent={openEvent}
           />
         )}
