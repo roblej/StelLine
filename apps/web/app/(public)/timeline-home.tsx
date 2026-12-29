@@ -13,6 +13,8 @@ import {
 
 const MINIMUM_DAYS = 90;
 const DAY_WIDTH = 58;
+const REFRESH_COOLDOWN_MS = 5000;
+const LOAD_ERROR_MESSAGE = '타임라인을 불러오지 못했습니다. 서버가 실행 중인지 확인해 주세요.';
 
 type HoverRange = { start: number; end: number };
 type PlacedEvent = {
@@ -90,16 +92,86 @@ export default function TimelineHome() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rangeRef = useRef(range);
   const dragRef = useRef<DragState | null>(null);
   const suppressBarClickRef = useRef(false);
   const hasInitialDesktopScrollRef = useRef(false);
+  const eventsRef = useRef<PublicTimelineEvent[]>([]);
+  const inFlightRef = useRef(false);
+  const lastFetchedAtRef = useRef(0);
+  const requestIdRef = useRef(0);
+
+  const fetchEvents = useCallback((initial: boolean) => {
+    if (inFlightRef.current) return;
+    const now = Date.now();
+    if (!initial && now - lastFetchedAtRef.current < REFRESH_COOLDOWN_MS) return;
+    inFlightRef.current = true;
+    lastFetchedAtRef.current = now;
+    const requestId = ++requestIdRef.current;
+    getPublished()
+      .then(result => {
+        if (requestId !== requestIdRef.current) return;
+        const previousEvents = eventsRef.current;
+        const nextRange = initialRange(result);
+        if (initial || previousEvents.length === 0) {
+          rangeRef.current = nextRange;
+          setRange(nextRange);
+        } else {
+          const previousRange = rangeRef.current;
+          const previousEnd = addDays(previousRange.start, previousRange.days - 1);
+          const nextEnd = addDays(nextRange.start, nextRange.days - 1);
+          const mergedStart = new Date(Math.min(previousRange.start.getTime(), nextRange.start.getTime()));
+          const mergedEnd = new Date(Math.max(previousEnd.getTime(), nextEnd.getTime()));
+          const mergedDays = Math.max(previousRange.days, dayDistance(mergedStart, mergedEnd) + 1);
+          const prependedDays = Math.max(0, dayDistance(mergedStart, previousRange.start));
+          if (mergedStart.getTime() !== previousRange.start.getTime() || mergedDays !== previousRange.days) {
+            const mergedRange = { start: mergedStart, days: mergedDays };
+            rangeRef.current = mergedRange;
+            setRange(mergedRange);
+          }
+          if (prependedDays > 0) {
+            requestAnimationFrame(() => {
+              if (scrollRef.current) scrollRef.current.scrollLeft += prependedDays * DAY_WIDTH;
+            });
+          }
+        }
+        eventsRef.current = result;
+        setEvents(result);
+        setError('');
+        setSelected(previous => (previous ? (result.find(event => event.id === previous.id) ?? null) : null));
+        setActiveCategory(current => {
+          if (current === 'ALL') return current;
+          return result.some(event => (event.category ?? 'OTHER') === current) ? current : 'ALL';
+        });
+      })
+      .catch(() => {
+        if (requestId !== requestIdRef.current) return;
+        if (initial || eventsRef.current.length === 0) setError(LOAD_ERROR_MESSAGE);
+      })
+      .finally(() => {
+        if (requestId !== requestIdRef.current) return;
+        inFlightRef.current = false;
+        if (initial) setLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
-    getPublished()
-      .then(result => { setEvents(result); setRange(initialRange(result)); })
-      .catch(() => setError('타임라인을 불러오지 못했습니다. 서버가 실행 중인지 확인해 주세요.'))
-      .finally(() => setLoading(false));
-  }, []);
+    rangeRef.current = range;
+  }, [range]);
+
+  useEffect(() => {
+    fetchEvents(true);
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') fetchEvents(false); };
+    const onFocus = () => fetchEvents(false);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+      requestIdRef.current += 1;
+      inFlightRef.current = false;
+    };
+  }, [fetchEvents]);
 
   useEffect(() => {
     let timeoutId = 0;
