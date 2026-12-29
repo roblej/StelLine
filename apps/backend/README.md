@@ -6,19 +6,31 @@
 
 ## 알림 처리
 
-- 분석 워커가 활성화되어 있고 알림의 카페명이 설정과 일치하면 작업을 분석 큐에 등록합니다. 워커는 게시글을 식별해 제목과 본문을 분석합니다. 설정은 [카페 알림 로컬 분석](#카페-알림-로컬-분석)을 참고합니다.
-- 그 외에는 네이버 공개 검색 결과에서 대상 카페와 정규화된 제목이 정확히 일치하는 게시글을 찾습니다. 게시글 번호로 중복을 확인하고, 공지 목록에 같은 번호가 있으면 작성자와 게시 시각 등의 정보를 보강해 초안을 저장합니다.
+- 분석 워커가 활성화되어 있고 알림의 카페명이 설정과 일치하면 작업을 분석 큐에 등록합니다. 워커는 게시판에서 정규화된 제목이 정확히 일치하는 게시글을 우선 매칭하고, 말줄임표(`...`)로 잘린 알림은 접두사 일치도 허용하며, 단일하고 모호하지 않은 후보일 때만 분석을 진행합니다. 설정은 [카페 알림 로컬 분석](#카페-알림-로컬-분석)을 참고합니다.
+- 그 외에는 네이버 공개 검색 결과에서 대상 카페의 게시글 중 정규화된 제목이 정확히 일치하는 글을 우선 선택하고, 말줄임표로 잘린 알림은 접두사 일치 후보도 허용합니다. 검색 fallback은 일치 후보 중 첫 번째 글을 선택합니다. 게시글 번호로 중복을 확인하고, 공지 목록에 같은 번호가 있으면 작성자와 게시 시각 등의 정보를 보강해 초안을 저장하며, 일치하는 글이 없으면 저장하지 않습니다.
 
 ## 일정 처리 파이프라인
 
 ```mermaid
-flowchart LR
-    A["네이버 카페 새 공지 알림<br/>(Android AlertApp)"] --> B["게시글 식별·본문 수집<br/>(Spring Boot)"]
-    B --> C["LLM 일정 구조화<br/>(Ollama Worker)"]
-    C --> D["초안 저장<br/>(DRAFT)"]
-    D --> E["관리자 원문 대조·검수<br/>(/admin)"]
-    E -->|승인| F["공개 타임라인 게시<br/>(PUBLISHED)"]
-    E -->|반려·철회| G["비공개 처리<br/>(REJECTED)"]
+flowchart TD
+    A["네이버 카페 새 공지 알림<br/>(Android AlertApp)"] --> B{"워커 활성화 및 카페명 일치?"}
+    B -->|Yes| C["DB 분석 큐 등록"]
+    C --> D["게시판에서 원문 식별"]
+    D --> E["제목 기반 초안 저장<br/>(DRAFT)"]
+    E --> F["상세 조회 및 LLM 분석"]
+    F -->|성공 · 유효한 일정| G["일정 초안 갱신·추가<br/>(DRAFT)"]
+    F -->|유효한 일정 없음| H["관리자 검수<br/>(/admin)"]
+    E -.->|제목 초안 검수 가능| H
+    F -->|조회 실패| R["미완료 작업 재처리<br/>(backoff 재시도)"] --> D
+    B -->|No| S["네이버 공개 검색"]
+    S -->|일치하는 게시글 있음| T["검색 기반 초안 저장<br/>(DRAFT)"]
+    T --> H
+    S -->|일치하는 게시글 없음| U["저장하지 않음"]
+    G --> H
+    H -->|승인| P["공개 타임라인 게시<br/>(PUBLISHED)"]
+    H -->|반려| J["비공개 처리<br/>(REJECTED)"]
+    P -->|철회| J
+    J -->|재게시| P
 ```
 
 ## 준비
@@ -33,10 +45,13 @@ NAVER_TARGET_CAFE_URL=https://cafe.naver.com/your-cafe-id
 DB_URL=jdbc:postgresql://localhost:5432/stelline
 DB_USERNAME=stelline
 DB_PASSWORD=변경할-비밀번호
+ADMIN_PASSWORD_HASH=생성한-BCrypt-비밀번호-해시
 ```
 
-서버는 시작할 때 이 파일을 자동으로 읽습니다. `.env`는 Git 추적에서 제외되므로
-인증값을 저장소에 커밋하지 않습니다.
+`ADMIN_PASSWORD_HASH`에는 평문 비밀번호가 아니라 BCrypt 해시를 넣습니다. 예를 들어
+`htpasswd -bnBC 10 "" '변경할-관리자-비밀번호' | tr -d ':\n'` 또는 Spring Security의
+`BCryptPasswordEncoder`로 해시를 생성할 수 있습니다. 서버는 시작할 때 이 파일을
+자동으로 읽습니다. `.env`는 Git 추적에서 제외되므로 인증값을 저장소에 커밋하지 않습니다.
 
 ## PostgreSQL 실행
 
@@ -48,13 +63,13 @@ docker compose up -d postgres
 docker compose ps
 ```
 
-데이터는 `server_stelline-postgres-data` 볼륨에 저장되므로 컨테이너를 다시
+데이터는 `backend_stelline-postgres-data` 볼륨에 저장되므로 컨테이너를 다시
 만들어도 유지됩니다. 서버 시작 시 Flyway가 다음 주요 테이블을 생성합니다.
 
-- `notice`: 네이버 게시글 번호를 PK로 사용하고 원문 제목·링크·검색 설명을 보관합니다.
-- `timeline_event`: 공개 제목, 분류, 시작/종료 시각, 상태와 승인 정보를 보관합니다.
+- `notice`: 생성 시퀀스 `id`를 PK로 사용하고 `(source_cafe_id, source_article_id)` 유니크 키로 게시글을 식별하며, 원문 제목·링크·설명 등 메타데이터를 보관합니다.
+- `timeline_event`: 공개 제목, 분류, 시작/종료 시각, 상태(`DRAFT`/`PUBLISHED`/`REJECTED` 등), `published_at`, 버전을 보관합니다.
 - `cafe_analysis_job`: 카페 알림 분석 작업과 처리 상태를 보관합니다.
-- `cafe_analysis_result`: 알림 분석 결과와 검수 상태를 보관합니다.
+- `cafe_analysis_result`: 초기 마이그레이션에서 만들어진 레거시 테이블로, 현재 애플리케이션 코드에서는 사용하지 않습니다.
 - `collector_device_heartbeat`: AlertApp 기기별 리스너 상태와 heartbeat를 보관합니다.
 - `visitor_log`: 해시 기반 방문 기록을 보관합니다.
 - `visitor_daily_unique`: 일별 고유 방문자 기록을 보관합니다.
@@ -65,14 +80,16 @@ docker compose ps
 ### 기존 공지 일회성 백필
 
 스텔라이브 카페의 공지사항 메뉴(`cafeId=29424353`, `menuId=130`)를 페이지
-단위로 읽어 기존 글을 모두 `DRAFT`로 저장합니다.
+단위로 읽어 기존 글을 `DRAFT`로 저장합니다. 페이지를 순회하며 최대 1,000페이지까지
+처리하고, 빈 페이지나 페이지 크기보다 적은 결과를 받으면 조기에 중단합니다.
 
 ```shell
 ./gradlew backfillNotices
 ```
 
-명령은 게시글 번호 PK를 기준으로 멱등하게 동작합니다. 이미 저장된 글은 새 행을
-만들지 않고 작성자·게시 시각·요약문만 최신 목록 데이터로 보강합니다. 백필은
+명령은 `notice`의 복합 유니크 키 `(source_cafe_id, source_article_id)`를 기준으로
+멱등하게 동작합니다(`notice.id`가 PK). 이미 저장된 글은 기존 일정을 보존하면서
+원문 URL·제목·설명·작성자·게시 시각만 최신 목록 데이터로 갱신합니다. 백필은
 일회성 명령이며 서버가 주기적으로 카페를 조회하지 않습니다.
 
 카페 화면이 사용하는 공개 목록 API는 정식 외부 API 계약이 아니므로 네이버
@@ -90,9 +107,10 @@ docker compose ps
 
 이미 전문이 있는 공지는 건너뛰며, 일부 게시글이 조회되지 않아도 나머지
 게시글을 계속 처리합니다. 전문 백필은 LLM 분석과 분리된 일회성 작업입니다.
-분석 입력은 `source_body`를 우선 사용하고, 전문을 확보하지 못한 글은
-목록 API의 `source_description`을 fallback으로 사용합니다. 목록 설명은 최대
-300자이거나 비어 있을 수 있으므로 모든 글의 전문을 대체하지는 않습니다.
+LLM 분석은 상세 조회가 성공하면 제목·게시 시각(`sourcePublishedAt`)과 추출 가능한
+본문 텍스트를 입력으로 사용합니다. 이미지 위주 게시글처럼 본문이 비어 있어도
+제목과 게시 시각으로 분석하며, 상세 조회 자체가 실패한 경우에만 작업을 실패
+처리하고 backoff로 재시도합니다.
 
 ## 서버 실행
 
@@ -109,18 +127,27 @@ cd apps/backend
 curl http://localhost:8080/actuator/health
 ```
 
+관리자 로그인(세션 쿠키를 `cookies.txt`에 저장):
+
+```shell
+curl -c cookies.txt 'http://localhost:8080/api/v1/admin/auth/login' \
+  --header 'Content-Type: application/json' \
+  --data '{"password":"관리자-비밀번호"}'
+```
+
 제목 검색:
 
 ```shell
-curl --get 'http://localhost:8080/api/v1/naver/cafe-articles/exact-match' \
+curl -b cookies.txt --get 'http://localhost:8080/api/v1/naver/cafe-articles/exact-match' \
   --data-urlencode 'title=게시글 제목'
 ```
 
-Android 알림 수신 및 검색 트리거:
+Android 알림 수신 및 검색 트리거(`COLLECTOR_API_TOKEN`을 설정한 경우 `Authorization: Bearer <COLLECTOR_API_TOKEN>` 헤더를 함께 보냅니다):
 
 ```shell
 curl 'http://localhost:8080/api/v1/notifications/naver-cafe' \
   --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer <COLLECTOR_API_TOKEN>' \
   --data '{
     "schemaVersion": 1,
     "sourcePackage": "com.nhn.android.navercafe",
@@ -179,19 +206,24 @@ curl 'http://localhost:8080/api/v1/notifications/naver-cafe' \
 
 ## 초안 확인과 승인
 
-관리자 타임라인 목록(초안·게시됨·반려 포함):
+관리자 타임라인 목록은 기본적으로 `status=DRAFT`, `page=0`, `size=10`으로
+조회하며 페이지네이션 응답을 반환합니다. 게시됨·반려 목록은 쿼리 파라미터로
+조회합니다.
 
 ```shell
-curl 'http://localhost:8080/api/v1/admin/timeline-events'
+curl -b cookies.txt 'http://localhost:8080/api/v1/admin/timeline-events'
+curl -b cookies.txt 'http://localhost:8080/api/v1/admin/timeline-events?status=PUBLISHED'
+curl -b cookies.txt 'http://localhost:8080/api/v1/admin/timeline-events?status=REJECTED'
 ```
 
 일정 수정은 기존 상태를 유지합니다. 요청에는 조회 응답의 `version`을
 그대로 보냅니다. API의 `startsAt`과 `endsAt`은 시간대 오프셋이 포함된 ISO
-시각을 받으며, 종료일이 없으면 `endsAt`에 `null`을 보냅니다. 관리자 화면에서
-연월일만 입력하면 브라우저 시간대의 자정으로 변환해 전송합니다.
+시각을 받으며, 종료일이 없으면 `endsAt`에 `null`을 보냅니다. 관리자 화면에서는
+날짜와 시간을 따로 입력하며, 연월일만 입력하면 `Asia/Seoul`(KST) 자정(`00:00`)으로
+변환해 전송합니다.
 
 ```shell
-curl 'http://localhost:8080/api/v1/admin/timeline-events/1' \
+curl -b cookies.txt 'http://localhost:8080/api/v1/admin/timeline-events/1' \
   --request PUT \
   --header 'Content-Type: application/json' \
   --data '{
@@ -210,7 +242,7 @@ curl 'http://localhost:8080/api/v1/admin/timeline-events/1' \
 승인 요청에서는 관리자가 검수한 기간과 분류를 보냅니다. 종료일이 없으면 `endsAt`을 생략할 수 있습니다.
 
 ```shell
-curl 'http://localhost:8080/api/v1/admin/timeline-events/1/publish' \
+curl -b cookies.txt 'http://localhost:8080/api/v1/admin/timeline-events/1/publish' \
   --request POST \
   --header 'Content-Type: application/json' \
   --data '{
@@ -233,7 +265,7 @@ curl 'http://localhost:8080/api/v1/admin/timeline-events/1/publish' \
 `REJECTED`로 바뀌고 공개 목록에서 제외됩니다.
 
 ```shell
-curl 'http://localhost:8080/api/v1/admin/timeline-events/1/reject' \
+curl -b cookies.txt 'http://localhost:8080/api/v1/admin/timeline-events/1/reject' \
   --request POST \
   --header 'Content-Type: application/json' \
   --data '{"version":1}'
@@ -292,12 +324,19 @@ curl --get 'http://localhost:8080/api/v1/timeline-events' \
 
 ## 카페 알림 로컬 분석
 
-설정한 운영 카페와 테스트 카페의 Android 알림은 분석 큐로 들어갑니다. 워커는 게시판에서 제목,
-작성자, 게시 시각이 일치하는 글이 하나일 때 그 글의 본문을 가져옵니다.
-Ollama가 추출한 기간과 분류, 원문의 날짜 근거를 확인해 타임라인 초안으로 저장합니다.
-날짜가 확인된 하루짜리 일정도 저장합니다. 본문을 읽지 못하거나 유효한 일정이
-없으면 제목만 있는 승인 대기 초안을 남깁니다. 본문을 읽지 못한 작업은 재시도합니다. 테스트 카페 일정은 관리자 화면에서 볼 수
-있으며 공개 타임라인에 게시할 수 없습니다.
+설정한 운영 카페와 테스트 카페의 Android 알림은 분석 큐로 들어갑니다. 워커는
+게시판에서 정규화된 제목이 정확히 일치하는 글을 우선 찾고, 알림 제목이 말줄임표로
+잘린 경우에는 접두사 일치 후보도 허용합니다. 작성자와 게시 시각 범위를 함께
+확인하며, 후보가 단일하고 모호하지 않을 때만 원문을 식별합니다. 원문을 식별하면
+먼저 제목 기반 초안을 저장하고, 상세 조회와 LLM 분석을 진행합니다.
+
+LLM은 제목, 게시 시각, 추출 가능한 본문 텍스트를 입력으로 받습니다. 이미지
+위주 게시글처럼 본문이 비어 있으면 제목과 게시 시각으로 분석합니다. Ollama가
+추출한 기간·분류와 원문의 날짜 근거가 유효하면 초안을 갱신하거나 추가하고, 유효한
+일정이 없으면 제목 초안을 관리자 검수 대기 상태로 남깁니다. 제목 초안 역시 관리자
+검수가 가능합니다. 상세 조회 자체가 실패하면 작업을 완료하지 않고 backoff로
+재시도합니다. 테스트 카페 일정은 관리자 화면에서 볼 수 있으며 공개 타임라인에
+게시할 수 없습니다.
 
 운영 서버 백엔드에 다음 환경 변수를 설정합니다. 운영 카페 번호와 공지 메뉴는
 `stelline.naver-board`에서 가져옵니다.
@@ -316,8 +355,9 @@ CAFE_ANALYSIS_MODEL=설치한_모델
 공개 상세 조회가 401 또는 403이면, `CAFE_ARTICLE_BROWSER_URL`과
 `CAFE_ARTICLE_BROWSER_TOKEN`이 설정된 서버는 로그인한 Chromium 프로필을
 통해 동일한 카페 ID와 글 번호로 다시 조회합니다. 운영 서버의
-`apps/backend/ops/naver_browser_reader.py`는 지정한 Docker 브리지에만 바인딩하고 고정
-카페 ID 목록과 토큰을 확인합니다. 브라우저의 디버깅 포트는 운영 서버의 루프백에 두고,
+`apps/backend/ops/naver_browser_reader.py`는 `CAFE_ARTICLE_BROWSER_BIND`로 지정한 주소에
+바인딩하며(운영 Docker 환경에서는 `.env.example`처럼 Docker 브리지 주소 사용을 권장),
+고정 카페 ID 목록과 토큰을 확인합니다. 브라우저의 디버깅 포트는 운영 서버의 루프백에 두고,
 로그인 화면이 필요할 때 SSH 터널로 접근합니다. 로그인 세션은 해당 Chromium
 프로필에 보관됩니다.
 

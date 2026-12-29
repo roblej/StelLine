@@ -6,7 +6,7 @@
 
 1. `apps/backend/**` 변경 → `Backend CI/CD` 테스트 → `ghcr.io/roblej/stelline/backend` 발행 → 운영 서버 `backend` 재기동
 2. `apps/web/**` 변경 → `Frontend CI/CD` 빌드 → `ghcr.io/roblej/stelline/web` 발행 → 운영 서버 `frontend` 재기동
-3. `apps/alert-app/**` 변경 → `AlertApp CI/CD` 디버그 APK 빌드 → Waydroid 자동 설치 (`.github/workflows/alert-app.yml`)
+3. `apps/alert-app/**` 변경 → `AlertApp CI/CD` 디버그 APK 빌드 → 실행 중인 Waydroid에 APK 자동 설치·업데이트 (`.github/workflows/alert-app.yml`)
 4. 운영 서버 최초 구성 또는 Waydroid/APK 설치 → `Bootstrap Server` 수동 실행 (`workflow_dispatch`)
 
 배포는 `SERVER_USER@SERVER_TAILSCALE_IP`로 Tailscale SSH 접속 후 진행되며, 서버에는 SSH 개인키를 저장하지 않습니다. `docker login ghcr.io`는 GitHub Actions의 `GITHUB_TOKEN`을 표준입력으로만 전달하고 작업 종료 시 항상 `docker logout ghcr.io`를 실행합니다.
@@ -109,10 +109,10 @@ bash ~/StelLine/infra/scripts/bootstrap.sh
 ## 4. `main` 자동 배포
 
 - 백엔드/웹 워크플로는 `main` 대상 `push`와 `workflow_dispatch`에서만 테스트/빌드 후 GHCR에 `:<GITHUB_SHA>`와 `:latest`를 발행합니다.
-- 발행과 배포를 각각 단일 `publish_and_deploy` 잡으로 합치고 서비스별 동시성 그룹(`stelline-backend-release`, `stelline-web-release`, `cancel-in-progress: false`)으로 순차 실행해, 이전 커밋이 새 커밋을 추월하지 못하게 합니다.
-- 배포 스크립트는 서버의 `~/StelLine/.deploy.env`에 `BE_IMAGE_TAG=<sha>` 또는 `FE_IMAGE_TAG=<sha>`를 원자적으로 갱신(임시 파일 작성 후 `mv`)하고, `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull <service>` → `up -d --no-deps <service>` → 헬스체크 확인을 수행합니다.
+- 발행과 배포를 각각 단일 `publish_and_deploy` 잡으로 합치고 서비스별 동시성 그룹(`stelline-backend-release`, `stelline-web-release`, `cancel-in-progress: false`)으로 같은 서비스 배포 잡의 동시 실행을 제한해 서버의 파일 변경 및 Compose 작업을 직렬화합니다.
+- 배포 스크립트는 서버의 `~/StelLine/.deploy.env`에 대상 배포 SHA인 `BE_IMAGE_TAG=<sha>` 또는 `FE_IMAGE_TAG=<sha>`를 원자적으로 갱신(임시 파일 작성 후 `mv`)하고, `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull <service>` → `up -d --no-deps <service>`로 컨테이너를 재기동합니다. 이어지는 post-deploy 워크플로 단계에서 헬스체크를 실행해 서비스 응답을 확인하며, 헬스체크가 실패하면 워크플로가 실패하지만 자동 롤백은 수행하지 않습니다.
 - 서버 재부팅 후에도 `stelline.service`와 `bootstrap.sh`가 `.deploy.env`를 읽어 마지막 배포 SHA로 기동합니다(`latest`로 되돌아가지 않음).
-- 모든 원격 서버 작업(파일 동기화, GHCR 로그인/로그아웃, compose 실행)은 서버의 `flock -w 300 /tmp/stelline-deploy.lock`으로 직렬화되어 백엔드/프론트엔드/부트스트랩이 서로 충돌하지 않습니다.
+- 주요 원격 변경 작업(파일 동기화, GHCR 로그인/로그아웃, compose 실행)은 서버의 `flock -w 300 /tmp/stelline-deploy.lock`으로 공통 파일 잠금을 사용해 동시 실행으로 인한 충돌 가능성을 줄입니다.
 - `infra/compose.prod.yml`의 서비스 이미지는 `BE_IMAGE_TAG`/`FE_IMAGE_TAG`(기본 `latest`)로 선택하며, 배포 시 `GITHUB_SHA` 태그를 명시해 재현 가능하게 기동합니다.
 - `Backend CI/CD`는 `infra/compose.prod.yml`, `infra/monitoring/**`, `apps/backend/ops/naver_browser_reader.py`도 `~/StelLine`에 동기화하고, `stelline-cafe-reader.service`가 활성 상태이면 재시작합니다. `.env`에 `COMPOSE_PROFILES=monitoring`이 설정된 서버에서는 `prometheus`/`grafana`도 함께 `up -d`로 반영한 뒤 `grafana`를 자동 재시작해 갱신된 대시보드/경보 프로비저닝 파일을 다시 읽게 합니다.
 - Tailscale SSH가 실패하거나 헬스체크가 실패하면 잡이 실패합니다.
@@ -124,9 +124,10 @@ bash ~/StelLine/infra/scripts/bootstrap.sh
 1. Waydroid 안에 **네이버 카페 앱 설치**
 2. 네이버 계정 **1회 로그인** (로그인 세션 유지)
 3. **AlertApp 서버 URL 설정**: `http://<SERVER_TAILSCALE_IP>:8080` (예: `http://100.64.0.10:8080`)으로 입력합니다. **`http://127.0.0.1:8080`을 입력하면 안 됩니다.** Waydroid 컨테이너 내부의 `127.0.0.1`은 운영 서버의 StelLine 백엔드가 아니므로 알림 웹훅이 전달되지 않습니다.
-4. **웹훅 전달 확인**: 테스트 알림을 발생시키거나 알림 리스너 권한을 허용한 뒤, 백엔드 로그/DB에서 알림 수신을 확인합니다.
+4. **AlertApp `COLLECTOR_API_TOKEN` 설정**: 서버의 `~/StelLine/.env`에 설정된 `COLLECTOR_API_TOKEN`과 같은 값을 AlertApp 설정에 입력하고 저장합니다. 서버에서 토큰을 비워 두면 운영 Compose가 기동되지 않으므로 두 값이 일치해야 알림과 heartbeat 요청이 인증됩니다.
+5. **웹훅 전달 확인**: 테스트 알림을 발생시키거나 알림 리스너 권한을 허용한 뒤, 백엔드 로그/DB에서 알림 수신을 확인합니다.
 
-> **디버그 APK 서명 키 주의**: CI가 빌드하는 `app-debug.apk`는 디버그 서명 키로 서명됩니다. 서버에서 다른 디버그 키로 다시 빌드한 APK를 재설치하면 서명 불일치로 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`류 오류가 날 수 있습니다. 이 경우 기존 앱을 제거(`waydroid app remove com.stelline.alert`)한 뒤 다시 설치하고, 알림 리스너 권한과 AlertApp 서버 URL을 다시 설정합니다.
+> **디버그 APK 서명 키 주의**: CI가 빌드하는 `app-debug.apk`는 디버그 서명 키로 서명됩니다. 서버에서 다른 디버그 키로 다시 빌드한 APK를 재설치하면 서명 불일치로 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`류 오류가 날 수 있습니다. 이 경우 기존 앱을 제거(`waydroid app remove com.stelline.alert`)한 뒤 다시 설치하고, 알림 리스너 권한과 AlertApp 서버 URL·`COLLECTOR_API_TOKEN`을 다시 설정합니다.
 
 세션이 아직 없으면 스크립트가 설치를 건너뛰고 `waydroid session start` 안내를 출력합니다. 그래픽 원격 접속(예: RDP/VNC/scrcpy 등)으로 Waydroid UI에 접근해 위 작업을 마친 뒤, 필요하면 `ALERT_APP_APK`와 함께 부트스트랩을 다시 실행합니다. `CAFE_ANALYSIS_WORKER_ENABLED=true`는 네이버 카페 로그인과 알림 권한이 준비된 뒤에 켜는 것을 권장합니다.
 
@@ -185,7 +186,7 @@ sudo loginctl enable-linger "$USER"
    curl -fsS -H "Authorization: Bearer $CAFE_ARTICLE_BROWSER_TOKEN" \
      "http://$CAFE_ARTICLE_BROWSER_BIND:18782/articles/<cafeId>/<articleId>"
    ```
-   `503 NAVER_SESSION_EXPIRED` 대신 `200`과 기사 JSON이 반환되어야 합니다. 다음 정상 기사 수집이 성공하면 백엔드가 `stelline_naver_session_expired` 게이지를 `0`으로 되돌리고, Grafana의 `Naver Login Session Expired` 경보는 자동으로 해제됩니다. 필요하면 백엔드 로그와 Grafana Alerting 화면에서 해제 상태를 확인합니다.
+   `503 NAVER_SESSION_EXPIRED` 대신 `200`과 기사 JSON이 반환되어야 합니다. 재로그인 후 **Browser Reader**를 통한 기사 본문 조회가 성공하면 백엔드가 `stelline_naver_session_expired` 게이지를 `0`으로 되돌리고, Grafana의 `Naver Login Session Expired` 경보는 자동으로 해제됩니다(공개 API 조회는 로그인을 요구하지 않으므로 이 게이지를 초기화하지 않습니다). 필요하면 백엔드 로그와 Grafana Alerting 화면에서 해제 상태를 확인합니다.
 
 ## 8. Prometheus + Grafana + Discord 경보 설정
 
@@ -202,7 +203,7 @@ sudo loginctl enable-linger "$USER"
    GRAFANA_ADMIN_PASSWORD=<강력한 비밀번호>
    DISCORD_ALERT_WEBHOOK_URL=https://discord.com/api/webhooks/...
    ```
-   `COMPOSE_PROFILES=monitoring`을 켜면 `GRAFANA_ADMIN_PASSWORD`와 `DISCORD_ALERT_WEBHOOK_URL`이 필수이며, 누락 시 Compose가 즉시 실패합니다. 또한 `COMPOSE_PROFILES=monitoring`이 `.env`에 있으므로 재부팅 후 `stelline.service`가 `prometheus`/`grafana`도 자동으로 함께 기동합니다.
+   `COMPOSE_PROFILES=monitoring`을 켜면 `GRAFANA_ADMIN_PASSWORD`와 `DISCORD_ALERT_WEBHOOK_URL`이 필요하며, `bootstrap.sh`가 스택 기동 전에 두 값이 비어 있는지 검증해 오류로 중단합니다(`infra/compose.prod.yml`에서는 `${VAR:?}` 대신 빈 값 기본값으로 정의됨). 또한 `COMPOSE_PROFILES=monitoring`이 `.env`에 있으므로 재부팅 후 `stelline.service`가 `prometheus`/`grafana`도 자동으로 함께 기동합니다.
    스택을 적용합니다.
    ```bash
    cd ~/StelLine
@@ -217,10 +218,10 @@ sudo loginctl enable-linger "$USER"
      ```bash
      curl -s "http://<TAILSCALE_IP>:8080/actuator/prometheus" | grep stelline_naver_session_expired
      ```
-     또는 Prometheus 쿼리에서 `stelline_naver_session_expired`를 실행해 현재 값(`NaN`/0/1)을 확인합니다. 백엔드 재기동 직후처럼 아직 브라우저 호출이 없으면 `NaN`이며, 경보 규칙은 `noDataState: KeepLast`로 이전 상태를 유지해 재기동 중 잘못된 해제 알림을 보내지 않습니다.
+     또는 Prometheus 쿼리에서 `stelline_naver_session_expired`를 실행해 현재 값(`NaN`/0/1)을 확인합니다. 백엔드 재기동 직후처럼 아직 Browser Reader 호출이 없으면 `NaN`이며, 경보 규칙은 `noDataState: KeepLast`로 이전 상태를 유지해 재기동 중 잘못된 해제 알림을 보내지 않습니다.
 
 4. **경보 동작**
-   `stelline_naver_session_expired > 0`이 감지되면 `discord-ops`로 한국어 요약/설명 알림이 전송됩니다. 세션 재로그인 후 정상 기사 수집으로 메트릭이 `0`이 되면 Grafana가 자동으로 해제 알림을 보냅니다(`disableResolveMessage: false`).
+   `stelline_naver_session_expired > 0`이 감지되면 `discord-ops`로 한국어 요약/설명 알림이 전송됩니다. 세션 재로그인 후 **Browser Reader**를 통한 정상 기사 수집으로 메트릭이 `0`이 되면 Grafana가 자동으로 해제 알림을 보냅니다(`disableResolveMessage: false`). Discord 경보는 네이버 세션 만료와 수집기 침묵(`Collector Device Silence`)을 포함합니다.
 
 5. **StelLine 운영 대시보드**
    `infra/monitoring/grafana/provisioning/dashboards/`가 Grafana에 `StelLine 운영 대시보드`(`uid: stelline-overview`)를 `StelLine` 폴더에 자동 프로비저닝합니다. 대시보드는 30초마다 갱신되며 다음을 한 화면에서 보여줍니다.
@@ -230,6 +231,7 @@ sudo loginctl enable-linger "$USER"
    - AlertApp 수신/전송 성공/실패 누적 추이와 heartbeat 경과 시간
    - 서버 알림 수신 결과(`enqueued`/`duplicate`/`fallback_search`), 워커 분석 결과(`success`/`session_expired`/`error`)
    - Ollama 호출 수와 평균 응답 시간
+   - 방문자 지표 패널(`stelline_visitor_*`): 일별/누적 고유 방문자·조회수·봇 조회수, 시간대별 방문 추이와 기기별 분포
    - JVM 힙 메모리 사용량과 HikariCP PostgreSQL 커넥션 풀 상태
 
    AlertApp은 연결 시·알림 전송 후·5분 주기로 `POST /api/v1/notifications/heartbeat`에 기기 ID, 리스너 상태, 수신/전송/재전송 카운터를 보고합니다. `Collector Device Silence` 경보 규칙은 `stelline_collector_heartbeat_age_seconds > 1800`(30분)이 지속되면 `severity: warning`으로 Discord에 알립니다. AlertApp 변경 사항은 `apps/alert-app`에서 디버그 APK를 다시 빌드·설치해야 반영됩니다.
@@ -247,7 +249,7 @@ sudo loginctl enable-linger "$USER"
 외부 공개가 필요하면 `COMPOSE_PROFILES=public`(모니터링과 함께 쓰면 `monitoring,public`)을 설정하고 `.env`에 `CLOUDFLARE_TUNNEL_TOKEN`을 채웁니다. `public` 프로필은 내부 전용 `public-proxy`(Nginx, 포트 게시 없음)와 `cloudflared`를 함께 기동합니다.
 
 - Cloudflare Zero Trust → **Networks → Tunnels**에서 터널을 만들고 Public Hostname의 Service 대상을 `http://public-proxy:80`으로 지정합니다.
-- `public-proxy`는 `/`, `/_next/static/`, `/favicon.ico`, `/icon.svg`, `/robots.txt`, `/api/v1/timeline-events`(GET/HEAD), `POST /api/v1/visits`와 `/healthz`만 허용하고 나머지는 404로 차단합니다. `/admin`, `/api/v1/admin/*`, `/api/v1/notifications/*`, `/api/v1/naver/*`, `/actuator/*`는 계속 Tailscale에서만 접근할 수 있습니다.
+- `public-proxy`는 `/`, `/_next/static/`, `/favicon.ico`, `/icon.svg`, `/robots.txt`, `/api/v1/timeline-events`(GET/HEAD), `POST /api/v1/visits`와 `/healthz`만 허용하고 나머지는 404로 차단합니다. `/robots.txt`와 `/favicon.ico`는 일반 브라우저·크롤러 요청을 위해 allowlist에 포함되어 있습니다(현재 `apps/web`은 `icon.svg`를 제공). `/admin`, `/api/v1/admin/*`, `/api/v1/notifications/*`, `/api/v1/naver/*`, `/actuator/*`는 계속 Tailscale에서만 접근할 수 있습니다.
 - `infra/public-proxy/nginx.conf`는 공개 경로별 요청 속도 제한(`public_page` 10r/s, `public_api` 20r/s, `public_visit` 2r/s, 초과 시 `429`)을 적용하고, HSTS·CSP(Report-Only)·`X-Frame-Options: DENY`·`X-Content-Type-Options: nosniff`·`Referrer-Policy`·`Permissions-Policy` 보안 헤더와 `server_tokens off`를 설정합니다.
 - `compose.prod.yml`은 `COLLECTOR_API_TOKEN`이 비어 있으면 `${COLLECTOR_API_TOKEN:?...}` 검증으로 기동을 즉시 실패시킵니다. `SESSION_COOKIE_SECURE`는 기본 `false`(Tailscale 내부 HTTP 관리자 접속 유지용)이며, HTTPS로 직접 서비스할 때만 `true`로 덮어씁니다(`infra/env/.env.example` 참고).
 - `Frontend CI/CD`는 `infra/compose.prod.yml`과 `infra/public-proxy/`를 서버에 동기화하며, `public` 프로필이 활성화된 서버에서는 `public-proxy`를 `--force-recreate`로 재생성하고 `cloudflared`를 갱신합니다.

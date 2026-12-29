@@ -5,7 +5,7 @@
 [![Web CI](https://github.com/roblej/StelLine/actions/workflows/web.yml/badge.svg)](https://github.com/roblej/StelLine/actions/workflows/web.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-공식 네이버 카페 공지에는 굿즈 판매·오프라인 행사·음원 발매 같은 기간성 일정이 흩어져 있어 마감 기한을 놓치기 쉽습니다. StelLine은 네이버 카페 새 공지 알림을 자동 수집해 로컬 LLM으로 일정을 구조화하고, 관리자 검수를 거친 일정만 공개 타임라인에 노출하는 비공식 일정 서비스입니다.
+공식 네이버 카페 공지에는 굿즈 판매·오프라인 행사·음원 발매 같은 기간성 일정이 흩어져 있어 마감 기한을 놓치기 쉽습니다. StelLine은 네이버 카페 새 공지 알림을 수집해 로컬 LLM으로 일정을 구조화하고, LLM 분석이 비활성화되었거나 카페명이 일치하지 않으면 공개 검색에서 일치하는 게시글을 찾은 경우에만 검색 기반 초안을 만들며, 관리자 검수를 거친 일정만 공개 타임라인에 노출하는 비공식 일정 서비스입니다.
 
 > **배포 서비스**: [https://stelline.date](https://stelline.date/)
 
@@ -19,7 +19,7 @@
   <tr>
     <td width="68%" align="center" valign="top">
       <img src="./docs/images/admin-dashboard.png" alt="관리자 타임라인 검수 대시보드" />
-      <br /><sub>관리자 대시보드 (초안·게시됨·반려 검수 및 원문 대조)</sub>
+      <br /><sub>관리자 대시보드 (초안·게시됨·반려 검수 및 원문 링크 대조)</sub>
     </td>
     <td width="32%" align="center" valign="top">
       <img src="./docs/images/timeline-mobile.png" alt="모바일 공개 타임라인 화면" width="240" />
@@ -34,39 +34,57 @@
 flowchart TB
     subgraph Public["공개 인터넷"]
         User["사용자 브라우저"]
-        CF["Cloudflare Tunnel"]
+        CF["Cloudflare"]
     end
 
-    subgraph Tailscale["Tailscale 내부 네트워크"]
-        Admin["관리자 브라우저"]
-        Prom["Prometheus / Grafana<br/>Discord Alerting"]
-        AlertApp["Android AlertApp<br/>네이버 카페 알림 수집"]
-        Nginx["Public Nginx Proxy<br/>allowlist · rate limit<br/>HSTS · CSP"]
+    subgraph Host["운영 서버 호스트"]
+        BrowserReader["Browser Reader + Chromium<br/>naver_browser_reader.py<br/>(회원 전용 공지 fallback)"]
+    end
+
+    subgraph Compose["Docker Compose 내부 네트워크"]
+        Cloudflared["cloudflared<br/>(public 프로필)"]
+        Nginx["Nginx<br/>public-proxy · allowlist · rate limit<br/>HSTS · CSP Report-Only"]
         Web["Next.js Web<br/>공개 타임라인 · /admin"]
         Backend["Spring Boot Backend<br/>인증 · 공지 수집 · LLM 분석 · 방문자 집계"]
         DB[("PostgreSQL")]
-        Ollama["Ollama<br/>(선택적 로컬 LLM)"]
+        Ollama["Ollama"]
+        Prom["Prometheus<br/>(monitoring 프로필)"]
+        Grafana["Grafana<br/>(monitoring 프로필)"]
     end
 
-    User --> CF --> Nginx --> Web --> Backend --> DB
-    Admin --> Web
-    AlertApp -->|Bearer token| Backend
+    subgraph Devices["클라이언트 / 외부 서비스"]
+        Admin["관리자 브라우저"]
+        AlertApp["Android AlertApp<br/>네이버 카페 알림 수집"]
+        Naver["네이버 검색 API /<br/>공개 게시글 API"]
+        Discord["Discord"]
+    end
+
+    User --> CF --> Cloudflared --> Nginx --> Web --> Backend --> DB
+    Admin -->|Tailscale| Web
+    AlertApp -->|내부망 · Bearer| Backend
+    Backend -->|검색 · 공개 게시글 조회| Naver
+    Backend -->|필요 시| BrowserReader
+    BrowserReader -->|로그인된 Chromium| Naver
     Backend --> Ollama
-    Prom -->|/actuator/prometheus| Backend
+    Prom -->|scrape| Backend
+    Grafana -->|query| Prom
+    Grafana -->|Webhook| Discord
 ```
 
-- 알림 수집 → LLM 초안(`DRAFT`) → 관리자 검수(`/admin`) → 공개(`PUBLISHED`) 순서로 일정이 처리됩니다.
-- 공개 트래픽은 Cloudflare Tunnel과 Nginx(`public-proxy`)의 경로 allowlist·rate limit을 통과한 요청만 허용합니다.
+- `Cloudflare`는 외부 서비스이고, 서버 내부의 `cloudflared` 컨테이너가 Docker Compose 네트워크에서 `public-proxy`(Nginx)로 트래픽을 전달합니다.
+- 알림 수집 → LLM 초안(`DRAFT`) 또는 검색 기반 fallback 초안 → 관리자 검수(`/admin`) → 공개(`PUBLISHED`) 순서로 일정이 처리됩니다.
+- 공개 트래픽은 Cloudflare Tunnel과 Nginx(`public-proxy`)의 경로 allowlist를 통과한 요청만 허용하며, 공개 메인 페이지와 API에 rate limit을 적용합니다(모든 정적 자산에 적용되지는 않습니다). `public`과 `monitoring`은 모두 선택적 Docker Compose 프로필입니다.
+- `infra/compose.prod.yml`에는 Ollama 서비스가 정의되어 있고, LLM 분석 워커는 `CAFE_ANALYSIS_WORKER_ENABLED` 설정으로 켭니다.
 - 관리자·수집기·모니터링은 Tailscale 내부망으로 격리합니다. 상세한 파이프라인·보안·운영 내용은 [백엔드 문서](./apps/backend/README.md)와 [인프라 문서](./infra/README.md)를 참고하세요.
 
 ## 핵심 설계 결정
 
 | 과제 | 선택한 설계 | 기대 효과 및 결과 |
 | --- | --- | --- |
-| **네이버 카페 공지 수집 제약** | 주기적 크롤링 대신 Android 알림 리스너로 새 공지 이벤트를 수집하고, 기존 공지 백필은 일회성 작업으로 분리 | 폴링 부하와 차단 리스크를 줄이면서 새 공지를 실시간으로 수집 |
-| **LLM 출력의 환각·날짜 오인식 리스크** | `DRAFT → 관리자 검수 → PUBLISHED` 2단계 파이프라인과 원문 대조, 낙관적 잠금(`version`) 적용 | 잘못된 일정 노출을 원천 차단하고 동시 편집 덮어쓰기 방지 |
-| **사설 서버 환경의 공개·관리자 망 분리** | Cloudflare Tunnel + Nginx allowlist/rate limit으로 공개 경로만 허용하고, 관리자·수집기·모니터링은 Tailscale과 BCrypt 세션/Bearer 토큰으로 보호 | 공인 포트 개방 없이 공격 표면을 최소화하고 운영 도구 접근 통제 |
-| **방문자 지표와 개인정보 보호 균형** | 원문 IP 대신 해시 기반 일별 방문자를 집계하고 보존 기간 정책과 Flyway 마이그레이션을 적용, Prometheus/Grafana/Discord로 지표·경보 제공 | 개인정보 저장 없이 트래픽 추이를 모니터링하고 스키마 변경을 안전하게 관리 |
+| **네이버 카페 공지 수집 제약** | 주기적 크롤링 대신 Android 알림 리스너로 새 공지 이벤트를 수집하고, 기존 공지 백필은 일회성 작업으로 분리 | 폴링 부하와 차단 리스크를 줄이면서 새 공지를 알림 기반으로 빠르게 수집 |
+| **LLM 출력의 환각·날짜 오인식 리스크** | `DRAFT → 관리자 검수 → PUBLISHED` 2단계 파이프라인과 원문 링크 대조, 낙관적 잠금(`version`) 적용 | 자동 노출을 막고 관리자 검수를 거쳐 오등록 리스크를 최소화하며 동시 편집 덮어쓰기 방지 |
+| **사설 서버 환경의 공개·관리자 망 분리** | Cloudflare Tunnel + Nginx allowlist로 공개 경로만 허용하고 공개 페이지·API에 rate limit을 적용하며, 관리자·수집기·모니터링은 Tailscale과 BCrypt 세션/Bearer 토큰으로 보호 | 공인 포트 개방 없이 공격 표면을 최소화하고 운영 도구 접근 통제 |
+| **방문자 지표와 개인정보 보호 균형** | 원문 IP 대신 해시 기반 일별 방문자를 집계하고 보존 기간 정책과 Flyway 마이그레이션을 적용, Prometheus/Grafana/Discord로 지표·경보 제공 | 원문 IP를 저장하지 않고(단방향 해시 기반으로) 트래픽 추이를 모니터링하고 스키마 변경을 안전하게 관리 |
 
 ## 기술 스택
 

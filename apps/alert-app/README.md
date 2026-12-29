@@ -82,7 +82,7 @@ heartbeat 요청은 기기 ID, 리스너 연결 상태, 수신·전송 성공·�
 - Android 에뮬레이터: `http://10.0.2.2:8080`을 사용합니다.
 - 같은 Wi-Fi의 실제 기기: `http://<개발 PC의 LAN IP>:8080`을 사용합니다.
 
-로컬 HTTP는 debug 빌드에서만 허용합니다. release 빌드는 HTTPS 서버 주소가 필요합니다.
+로컬 HTTP는 debug 빌드에서만 허용합니다. release 빌드는 HTTPS 서버 주소가 필요합니다. 현재 운영 환경에서는 Tailscale 내부망의 HTTP 서버 주소로 debug APK를 실행합니다.
 
 ## 수집 payload
 
@@ -110,4 +110,4 @@ heartbeat 요청은 기기 ID, 리스너 연결 상태, 수신·전송 성공·�
 ## 현재 제약
 
 - 미전송 알림 큐는 JSONL 파일 기반으로 동작하며, 재전송 워커는 앱 프로세스 수명에 의존합니다(프로세스 종료나 기기 재부팅 후에는 자동 재시도가 이어지지 않습니다).
-- 현재 수집기 통신은 Tailscale 내부망 전제로 구성되어 있어, 별도의 HTTPS 서버 주소 설정이나 기기별 인증·요청 서명은 지원하지 않습니다.
+- 현재 운영 수집기는 Tailscale 내부망에서 debug APK로 HTTP 서버 주소에 연결합니다. HTTPS 서버 URL도 지원하지만(release 빌드는 HTTPS 필수), 기기별 인증과 요청 서명은 아직 구현되어 있지 않으며 공유 `COLLECTOR_API_TOKEN` Bearer 헤더만 사용합니다.
