@@ -4,9 +4,10 @@
 
 ## 전체 흐름
 
-1. `apps/backend/**` 변경 → `Backend CI/CD` 테스트 → `ghcr.io/roblej/stelline-be` 발행 → 운영 서버 `backend` 재기동
-2. `apps/web/**` 변경 → `Frontend CI/CD` 빌드 → `ghcr.io/roblej/stelline-fe` 발행 → 운영 서버 `frontend` 재기동
-3. 운영 서버 최초 구성 또는 Waydroid/APK 설치 → `Bootstrap Server` 수동 실행 (`workflow_dispatch`)
+1. `apps/backend/**` 변경 → `Backend CI/CD` 테스트 → `ghcr.io/roblej/stelline/backend` 발행 → 운영 서버 `backend` 재기동
+2. `apps/web/**` 변경 → `Frontend CI/CD` 빌드 → `ghcr.io/roblej/stelline/web` 발행 → 운영 서버 `frontend` 재기동
+3. `apps/alert-app/**` 변경 → `AlertApp CI/CD` 디버그 APK 빌드 → Waydroid 자동 설치 (`.github/workflows/alert-app.yml`)
+4. 운영 서버 최초 구성 또는 Waydroid/APK 설치 → `Bootstrap Server` 수동 실행 (`workflow_dispatch`)
 
 배포는 `SERVER_USER@SERVER_TAILSCALE_IP`로 Tailscale SSH 접속 후 진행되며, 서버에는 SSH 개인키를 저장하지 않습니다. `docker login ghcr.io`는 GitHub Actions의 `GITHUB_TOKEN`을 표준입력으로만 전달하고 작업 종료 시 항상 `docker logout ghcr.io`를 실행합니다.
 
@@ -56,7 +57,7 @@ tailscale ip -4
 
 ## 2. GitHub Secrets
 
-Repository → **Settings → Secrets and variables → Actions**에 아래 4개를 등록합니다.
+Repository → **Settings → Secrets and variables → Actions**에 아래 5개를 등록합니다.
 
 | Secret | 설명 |
 | --- | --- |
@@ -64,10 +65,11 @@ Repository → **Settings → Secrets and variables → Actions**에 아래 4개
 | `TS_OAUTH_SECRET` | Tailscale OAuth Client Secret |
 | `SERVER_TAILSCALE_IP` | 운영 서버의 Tailscale IPv4 주소 |
 | `SERVER_USER` | 운영 서버 리눅스 계정명 (`sudo` 사용 가능해야 함) |
+| `ALERT_APP_DEBUG_KEYSTORE_B64` | 고정 디버그 서명 키(base64). `AlertApp CI/CD` 배포와 `install_waydroid=true` 부트스트랩에 필요 |
 
 `GITHUB_TOKEN`은 워크플로 권한(`packages: write/read`)으로 자동 제공되므로 별도 Secret이 필요 없습니다.
 
-> **`SERVER_USER` 사전 조건 (`Bootstrap Server` 실행 시)**: 부트스트랩은 SSH 비대화형 세션에서 Docker/systemd/Waydroid를 설치하므로 `SERVER_USER`에게 **비밀번호 없이 실행 가능한 sudo(`NOPASSWD`)** 가 설정되어 있어야 합니다. 예: `/etc/sudoers.d/stelline-bootstrap`에 `<SERVER_USER> ALL=(ALL) NOPASSWD:ALL`을 추가하고 `visudo -cf`로 검증합니다. `NOPASSWD`가 없으면 `bootstrap.sh`가 `Non-interactive sudo (NOPASSWD) is required for bootstrap...` 오류로 즉시 중단합니다.
+> **`SERVER_USER` 사전 조건 (`Bootstrap Server` 실행 시)**: 부트스트랩은 SSH 비대화형 세션에서 Docker/systemd/Waydroid를 설치하므로 `SERVER_USER`에게 **비밀번호 없이 실행 가능한 sudo(`NOPASSWD`)** 가 설정되어 있어야 합니다. 예: `/etc/sudoers.d/stelline-bootstrap`에 `<SERVER_USER> ALL=(ALL) NOPASSWD:ALL`을 추가하고 `visudo -cf`로 검증합니다. `NOPASSWD`가 없으면 `bootstrap.sh`가 `Non-interactive sudo (NOPASSWD) is required for bootstrap...` 오류로 즉시 중단합니다. `NOPASSWD:ALL`은 부트스트랩 편의를 위한 선택이며, 더 엄격한 환경에서는 필요한 명령만 허용하도록 범위를 좁힐 수 있습니다.
 
 ## 3. 최초 부트스트랩 (`Bootstrap Server`)
 
@@ -93,7 +95,7 @@ GitHub Actions → **Bootstrap Server** → **Run workflow**에서 아래 입력
 - (`--phase=stack` 또는 `all`) `.env`에 `DB_PASSWORD`와 `TAILSCALE_IP`가 채워져 있으면 `--env-file .env --env-file .deploy.env`로 `docker compose pull` + `up -d`, 모델이 설정되어 있으면 `ollama pull` 실행
 - (`--phase=system` 또는 `all`) `INSTALL_WAYDROID=true`이면 binder 지원 확인 → 공식 Waydroid 저장소 설치 → `waydroid init -s GAPPS` → `waydroid-container.service` 시작 → APK 설치 및 알림 리스너 권한 부여 시도
 
-> `.env`가 없거나 필수 값이 비어 있으면 스택 기동만 건너뛰고 `.env` 생성/안내 후 정상 종료합니다. 값을 채운 뒤 `Bootstrap Server`를 다시 실행하거나 서버에서 `bash ~/StelLine/infra/scripts/bootstrap.sh --phase=stack`을 재실행하세요.
+> **부트스트랩 사전 확인과 Compose 필수값**: `bootstrap.sh`는 스택 기동 전에 `.env`의 `DB_PASSWORD`와 `TAILSCALE_IP`만 확인하고, 비어 있으면 스택 기동만 건너뛰고 `.env` 생성/안내 후 정상 종료합니다. 반면 `infra/compose.prod.yml`은 `TAILSCALE_IP` 외에도 `COLLECTOR_API_TOKEN`과 `VISITOR_HASH_SALT`를 `${VAR:?}`로 검사하므로 값이 비어 있으면 Compose 기동이 즉시 실패합니다. 값을 채운 뒤 `Bootstrap Server`를 다시 실행하거나 서버에서 `bash ~/StelLine/infra/scripts/bootstrap.sh --phase=stack`을 재실행합니다.
 
 ### 서버에서 직접 실행
 
@@ -124,9 +126,9 @@ bash ~/StelLine/infra/scripts/bootstrap.sh
 3. **AlertApp 서버 URL 설정**: `http://<SERVER_TAILSCALE_IP>:8080` (예: `http://100.64.0.10:8080`)으로 입력합니다. **`http://127.0.0.1:8080`을 입력하면 안 됩니다.** Waydroid 컨테이너 내부의 `127.0.0.1`은 운영 서버의 StelLine 백엔드가 아니므로 알림 웹훅이 전달되지 않습니다.
 4. **웹훅 전달 확인**: 테스트 알림을 발생시키거나 알림 리스너 권한을 허용한 뒤, 백엔드 로그/DB에서 알림 수신을 확인합니다.
 
-> **디버그 APK 서명 키 주의**: CI가 빌드하는 `app-debug.apk`는 디버그 서명 키로 서명됩니다. 서버에서 다른 디버그 키로 다시 빌드한 APK를 재설치하면 서명 불일치로 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`류 오류가 날 수 있습니다. 이 경우 기존 앱을 제거(`waydroid app remove com.stelline.alert`)한 뒤 다시 설치하고, 알림 리스너 권한과 AlertApp 서버 URL을 다시 설정하세요.
+> **디버그 APK 서명 키 주의**: CI가 빌드하는 `app-debug.apk`는 디버그 서명 키로 서명됩니다. 서버에서 다른 디버그 키로 다시 빌드한 APK를 재설치하면 서명 불일치로 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`류 오류가 날 수 있습니다. 이 경우 기존 앱을 제거(`waydroid app remove com.stelline.alert`)한 뒤 다시 설치하고, 알림 리스너 권한과 AlertApp 서버 URL을 다시 설정합니다.
 
-세션이 아직 없으면 스크립트가 설치를 건너뛰고 `waydroid session start` 안내를 출력합니다. 그래픽 원격 접속(예: RDP/VNC/scrcpy 등)으로 Waydroid UI에 접근해 위 작업을 마친 뒤, 필요하면 `ALERT_APP_APK`와 함께 부트스트랩을 다시 실행하세요. `CAFE_ANALYSIS_WORKER_ENABLED=true`는 네이버 카페 로그인과 알림 권한이 준비된 뒤에 켜는 것을 권장합니다.
+세션이 아직 없으면 스크립트가 설치를 건너뛰고 `waydroid session start` 안내를 출력합니다. 그래픽 원격 접속(예: RDP/VNC/scrcpy 등)으로 Waydroid UI에 접근해 위 작업을 마친 뒤, 필요하면 `ALERT_APP_APK`와 함께 부트스트랩을 다시 실행합니다. `CAFE_ANALYSIS_WORKER_ENABLED=true`는 네이버 카페 로그인과 알림 권한이 준비된 뒤에 켜는 것을 권장합니다.
 
 ## 6. 선택: Cafe 브라우저 리더 사전 준비
 
@@ -143,7 +145,7 @@ systemctl --user enable --now stelline-cafe-reader.service
 sudo loginctl enable-linger "$USER"
 ```
 
-- `.env`의 `CAFE_ARTICLE_BROWSER_BIND`, `CAFE_ARTICLE_BROWSER_URL`, `CAFE_ARTICLE_BROWSER_CAFE_IDS`, `CAFE_ARTICLE_BROWSER_TOKEN`을 함께 설정하고, 최초 1회 Chromium 프로필에서 네이버 로그인을 완료하세요.
+- `.env`의 `CAFE_ARTICLE_BROWSER_BIND`, `CAFE_ARTICLE_BROWSER_URL`, `CAFE_ARTICLE_BROWSER_CAFE_IDS`, `CAFE_ARTICLE_BROWSER_TOKEN`을 함께 설정하고, 최초 1회 Chromium 프로필에서 네이버 로그인을 완료합니다.
 
 ## 7. 네이버 카페 Chromium 프로필 재로그인 운영 절차
 
@@ -183,7 +185,7 @@ sudo loginctl enable-linger "$USER"
    curl -fsS -H "Authorization: Bearer $CAFE_ARTICLE_BROWSER_TOKEN" \
      "http://$CAFE_ARTICLE_BROWSER_BIND:18782/articles/<cafeId>/<articleId>"
    ```
-   `503 NAVER_SESSION_EXPIRED` 대신 `200`과 기사 JSON이 반환되어야 합니다. 다음 정상 기사 수집이 성공하면 백엔드가 `stelline_naver_session_expired` 게이지를 `0`으로 되돌리고, Grafana의 `Naver Login Session Expired` 경보는 자동으로 해제됩니다. 필요하면 백엔드 로그와 Grafana Alerting 화면에서 해제 상태를 확인하세요.
+   `503 NAVER_SESSION_EXPIRED` 대신 `200`과 기사 JSON이 반환되어야 합니다. 다음 정상 기사 수집이 성공하면 백엔드가 `stelline_naver_session_expired` 게이지를 `0`으로 되돌리고, Grafana의 `Naver Login Session Expired` 경보는 자동으로 해제됩니다. 필요하면 백엔드 로그와 Grafana Alerting 화면에서 해제 상태를 확인합니다.
 
 ## 8. Prometheus + Grafana + Discord 경보 설정
 
@@ -245,7 +247,7 @@ sudo loginctl enable-linger "$USER"
 외부 공개가 필요하면 `COMPOSE_PROFILES=public`(모니터링과 함께 쓰면 `monitoring,public`)을 설정하고 `.env`에 `CLOUDFLARE_TUNNEL_TOKEN`을 채웁니다. `public` 프로필은 내부 전용 `public-proxy`(Nginx, 포트 게시 없음)와 `cloudflared`를 함께 기동합니다.
 
 - Cloudflare Zero Trust → **Networks → Tunnels**에서 터널을 만들고 Public Hostname의 Service 대상을 `http://public-proxy:80`으로 지정합니다.
-- `public-proxy`는 `/`, `/_next/static/`, `/favicon.ico`, `/robots.txt`, `/api/v1/timeline-events`(GET/HEAD)와 `/healthz`만 허용하고 나머지는 404로 차단합니다. `/admin`, `/api/v1/admin/*`, `/api/v1/notifications/*`, `/api/v1/naver/*`, `/actuator/*`는 계속 Tailscale에서만 접근할 수 있습니다.
+- `public-proxy`는 `/`, `/_next/static/`, `/favicon.ico`, `/icon.svg`, `/robots.txt`, `/api/v1/timeline-events`(GET/HEAD), `POST /api/v1/visits`와 `/healthz`만 허용하고 나머지는 404로 차단합니다. `/admin`, `/api/v1/admin/*`, `/api/v1/notifications/*`, `/api/v1/naver/*`, `/actuator/*`는 계속 Tailscale에서만 접근할 수 있습니다.
 - `infra/public-proxy/nginx.conf`는 공개 경로별 요청 속도 제한(`public_page` 10r/s, `public_api` 20r/s, `public_visit` 2r/s, 초과 시 `429`)을 적용하고, HSTS·CSP(Report-Only)·`X-Frame-Options: DENY`·`X-Content-Type-Options: nosniff`·`Referrer-Policy`·`Permissions-Policy` 보안 헤더와 `server_tokens off`를 설정합니다.
 - `compose.prod.yml`은 `COLLECTOR_API_TOKEN`이 비어 있으면 `${COLLECTOR_API_TOKEN:?...}` 검증으로 기동을 즉시 실패시킵니다. `SESSION_COOKIE_SECURE`는 기본 `false`(Tailscale 내부 HTTP 관리자 접속 유지용)이며, HTTPS로 직접 서비스할 때만 `true`로 덮어씁니다(`infra/env/.env.example` 참고).
 - `Frontend CI/CD`는 `infra/compose.prod.yml`과 `infra/public-proxy/`를 서버에 동기화하며, `public` 프로필이 활성화된 서버에서는 `public-proxy`를 `--force-recreate`로 재생성하고 `cloudflared`를 갱신합니다.
