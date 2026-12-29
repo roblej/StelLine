@@ -37,45 +37,56 @@ flowchart TB
         CF["Cloudflare"]
     end
 
-    subgraph Host["운영 서버 호스트"]
-        BrowserReader["Browser Reader + Chromium<br/>naver_browser_reader.py<br/>(회원 전용 공지 fallback)"]
-    end
-
-    subgraph Compose["Docker Compose 내부 네트워크"]
-        Cloudflared["cloudflared<br/>(public 프로필)"]
-        Nginx["Nginx<br/>public-proxy · allowlist · rate limit<br/>HSTS · CSP Report-Only"]
-        Web["Next.js Web<br/>공개 타임라인 · /admin"]
-        Backend["Spring Boot Backend<br/>인증 · 공지 수집 · LLM 분석 · 방문자 집계"]
-        DB[("PostgreSQL")]
-        Ollama["Ollama"]
-        Prom["Prometheus<br/>(monitoring 프로필)"]
-        Grafana["Grafana<br/>(monitoring 프로필)"]
-    end
-
-    subgraph Devices["클라이언트 / 외부 서비스"]
+    subgraph TailscaleNet["Tailscale 내부망 (VPN)"]
         Admin["관리자 브라우저"]
-        AlertApp["Android AlertApp<br/>네이버 카페 알림 수집"]
-        Naver["네이버 검색 API /<br/>공개 게시글 API"]
+    end
+
+    subgraph Server["운영 서버 호스트 (Tailscale 내부 서버 · 공인 포트 미개방)"]
+        subgraph HostProc["호스트 프로세스"]
+            AlertApp["Waydroid · Android AlertApp<br/>네이버 카페 알림 수집"]
+            BrowserReader["Browser Reader + Chromium<br/>naver_browser_reader.py<br/>(회원 전용 공지 fallback)"]
+        end
+
+        subgraph Compose["Docker Compose 내부 네트워크"]
+            Cloudflared["cloudflared<br/>(public 프로필)"]
+            Nginx["Nginx<br/>public-proxy · allowlist · rate limit<br/>HSTS · CSP Report-Only"]
+            Web["Next.js Web<br/>공개 타임라인 · /admin<br/>(TAILSCALE_IP:3100)"]
+            Backend["Spring Boot Backend<br/>인증 · 공지 수집 · LLM 분석 · 방문자 집계<br/>(TAILSCALE_IP:8080)"]
+            DB[("PostgreSQL<br/>(TAILSCALE_IP:5432)")]
+            Ollama["Ollama<br/>(로컬 LLM)"]
+            Prom["Prometheus<br/>(monitoring 프로필 · :9090)"]
+            Grafana["Grafana<br/>(monitoring 프로필 · :3200)"]
+        end
+    end
+
+    subgraph External["외부 서비스"]
+        Naver["네이버 검색 API /<br/>공개 게시글 API · 카페"]
         Discord["Discord"]
     end
 
-    User --> CF --> Cloudflared --> Nginx --> Web --> Backend --> DB
-    Admin -->|Tailscale| Web
-    AlertApp -->|내부망 · Bearer| Backend
-    Backend -->|검색 · 공개 게시글 조회| Naver
-    Backend -->|필요 시| BrowserReader
-    BrowserReader -->|로그인된 Chromium| Naver
+    User --> CF
+    CF -->|"Cloudflare Tunnel (아웃바운드 연결)"| Cloudflared
+    Cloudflared --> Nginx --> Web --> Backend --> DB
+
+    Admin -->|"Tailscale (:3100 /admin)"| Web
+    Admin -->|"Tailscale (:3200)"| Grafana
+
+    AlertApp -->|"내부망 · Bearer (:8080)"| Backend
+    Backend -->|"회원 전용 공지 fallback"| BrowserReader
+    BrowserReader -->|"로그인된 Chromium"| Naver
+    Backend -->|"검색 · 공개 게시글 조회"| Naver
     Backend --> Ollama
+
     Prom -->|scrape| Backend
     Grafana -->|query| Prom
     Grafana -->|Webhook| Discord
 ```
 
-- `Cloudflare`는 외부 서비스이고, 서버 내부의 `cloudflared` 컨테이너가 Docker Compose 네트워크에서 `public-proxy`(Nginx)로 트래픽을 전달합니다.
+- 운영 서버는 공인 포트를 열지 않은 Tailscale 내부 서버입니다. `Cloudflare`는 외부 서비스이며, 서버 내부의 `cloudflared` 컨테이너가 아웃바운드 터널을 유지하면서 Docker Compose 네트워크의 `public-proxy`(Nginx)로 공개 트래픽을 전달합니다.
 - 알림 수집 → LLM 초안(`DRAFT`) 또는 검색 기반 fallback 초안 → 관리자 검수(`/admin`) → 공개(`PUBLISHED`) 순서로 일정이 처리됩니다.
 - 공개 트래픽은 Cloudflare Tunnel과 Nginx(`public-proxy`)의 경로 allowlist를 통과한 요청만 허용하며, 공개 메인 페이지와 API에 rate limit을 적용합니다(모든 정적 자산에 적용되지는 않습니다). `public`과 `monitoring`은 모두 선택적 Docker Compose 프로필입니다.
 - `infra/compose.prod.yml`에는 Ollama 서비스가 정의되어 있고, LLM 분석 워커는 `CAFE_ANALYSIS_WORKER_ENABLED` 설정으로 켭니다.
-- 관리자·수집기·모니터링은 Tailscale 내부망으로 격리합니다. 상세한 파이프라인·보안·운영 내용은 [백엔드 문서](./apps/backend/README.md)와 [인프라 문서](./infra/README.md)를 참고하세요.
+- 관리자(`/admin`), 모니터링(`Prometheus`/`Grafana`), DB는 Tailscale IP에만 바인딩하여 내부망으로 격리하고, 알림 수집기(`AlertApp`)는 운영 서버 호스트의 Waydroid에서 동작합니다. 상세한 파이프라인·보안·운영 내용은 [백엔드 문서](./apps/backend/README.md)와 [인프라 문서](./infra/README.md)를 참고하세요.
 
 ## 핵심 설계 결정
 
