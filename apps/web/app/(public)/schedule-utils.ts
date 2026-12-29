@@ -1,4 +1,4 @@
-import type { Category, TimelineEvent } from '../shared/types';
+import type { Category, PublicTimelineEvent } from '../shared/types';
 import { categoryLabels } from '../shared/types';
 
 export const DAY = 86_400_000;
@@ -37,11 +37,11 @@ export function dayDistance(from: Date, to: Date): number {
   return Math.round((seoulDay(to).getTime() - seoulDay(from).getTime()) / DAY);
 }
 
-export function eventStart(event: TimelineEvent): Date | null {
+export function eventStart(event: PublicTimelineEvent): Date | null {
   return event.startsAt ? seoulDay(event.startsAt) : null;
 }
 
-export function eventEnd(event: TimelineEvent): Date | null {
+export function eventEnd(event: PublicTimelineEvent): Date | null {
   return event.endsAt ? seoulDay(event.endsAt) : eventStart(event);
 }
 
@@ -74,7 +74,7 @@ export function eventSpanDays(start: Date, end: Date): number {
   return Math.max(1, dayDistance(start, end) + 1);
 }
 
-export function mobileEventBadge(event: TimelineEvent, todayKey: string): { text: string; ended: boolean } {
+export function mobileEventBadge(event: PublicTimelineEvent, todayKey: string): { text: string; ended: boolean } {
   const start = eventStart(event);
   const end = eventEnd(event);
   if (!start || !end) return { text: '날짜 미정', ended: false };

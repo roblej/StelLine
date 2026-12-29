@@ -207,7 +207,7 @@ public class VisitorLogService {
     }
 
     @Transactional
-    @Scheduled(cron = "0 0 4 * * *", zone = "Asia/Seoul")
+    @Scheduled(cron = "0 0 4 * * *", zone = "${stelline.visitor.timezone:Asia/Seoul}")
     public long purgeExpiredLogs() {
         LocalDate cutoffDate = currentDate().minusDays(properties.retentionDays());
         int deletedLogs = repository.deleteOlderThan(cutoffDate);

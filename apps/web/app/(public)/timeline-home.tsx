@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { getPublished } from './api';
 import { formatDate } from '../shared/format';
-import type { Category, TimelineEvent } from '../shared/types';
+import type { Category, PublicTimelineEvent } from '../shared/types';
 import { categoryLabels } from '../shared/types';
 import MobileSchedule from './mobile-schedule';
 import {
@@ -16,7 +16,7 @@ const DAY_WIDTH = 58;
 
 type HoverRange = { start: number; end: number };
 type PlacedEvent = {
-  event: TimelineEvent;
+  event: PublicTimelineEvent;
   className: string;
   label: string;
   startIdx: number;
@@ -30,7 +30,7 @@ type DragState = { pointerId: number; startX: number; startScroll: number; moved
 
 function monthKey(day: Date) { return `${day.getUTCFullYear()}.${String(day.getUTCMonth() + 1).padStart(2, '0')}`; }
 
-function initialRange(events: TimelineEvent[]) {
+function initialRange(events: PublicTimelineEvent[]) {
   const dated = events.flatMap(event => [eventStart(event), eventEnd(event)]).filter((date): date is Date => date !== null).sort((a, b) => a.getTime() - b.getTime());
   const today = todaySeoul();
   if (!dated.length) return { start: addDays(today, -45), days: MINIMUM_DAYS };
@@ -43,7 +43,7 @@ function estimateContentPx(label: string, title: string, meta: string) {
   return (label.length * 11 + 26) + (title.length * 12.6) + (meta.length * 7.5 + 24) + 34;
 }
 
-function placeEvents(events: TimelineEvent[], viewStart: Date, dayCount: number, todayIdx: number): PlacedEvent[] {
+function placeEvents(events: PublicTimelineEvent[], viewStart: Date, dayCount: number, todayIdx: number): PlacedEvent[] {
   return events.flatMap(event => {
     const rawStart = eventStart(event);
     const rawEnd = eventEnd(event);
@@ -81,10 +81,10 @@ function buildLanes(items: PlacedEvent[]) {
 }
 
 export default function TimelineHome() {
-  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [events, setEvents] = useState<PublicTimelineEvent[]>([]);
   const [range, setRange] = useState(() => ({ start: addDays(todaySeoul(), -45), days: MINIMUM_DAYS }));
   const [todayDate, setTodayDate] = useState<Date>(() => todaySeoul());
-  const [selected, setSelected] = useState<TimelineEvent | null>(null);
+  const [selected, setSelected] = useState<PublicTimelineEvent | null>(null);
   const [activeCategory, setActiveCategory] = useState<'ALL' | Category>('ALL');
   const [hoveredRange, setHoveredRange] = useState<HoverRange | null>(null);
   const [loading, setLoading] = useState(true);
@@ -252,7 +252,7 @@ export default function TimelineHome() {
     event.currentTarget.classList.remove('is-dragging');
   };
 
-  const openEvent = useCallback((event: TimelineEvent) => {
+  const openEvent = useCallback((event: PublicTimelineEvent) => {
     if (suppressBarClickRef.current) {
       suppressBarClickRef.current = false;
       return;

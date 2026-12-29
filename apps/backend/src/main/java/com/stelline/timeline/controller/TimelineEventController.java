@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.stelline.timeline.dto.TimelineEventResponse;
+import com.stelline.timeline.dto.PublicTimelineEventResponse;
 import com.stelline.timeline.service.TimelineEventService;
 
 @RestController
@@ -24,7 +24,7 @@ public class TimelineEventController {
     }
 
     @GetMapping
-    public List<TimelineEventResponse> publishedEvents(
+    public List<PublicTimelineEventResponse> publishedEvents(
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             @Nullable Instant from,

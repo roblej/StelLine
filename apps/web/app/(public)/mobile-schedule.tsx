@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useMemo, useState } from 'react';
-import type { TimelineEvent } from '../shared/types';
+import type { PublicTimelineEvent } from '../shared/types';
 import { categoryLabels } from '../shared/types';
 import {
   categoryClass, weekdays, timeFormatter,
@@ -10,14 +10,14 @@ import {
 } from './schedule-utils';
 
 type MobileScheduleProps = {
-  events: TimelineEvent[];
+  events: PublicTimelineEvent[];
   todayKey: string;
   selectedEventId: number | null;
-  onSelectEvent: (event: TimelineEvent) => void;
+  onSelectEvent: (event: PublicTimelineEvent) => void;
 };
 
 type DatedEvent = {
-  event: TimelineEvent;
+  event: PublicTimelineEvent;
   startKey: string;
   endKey: string;
 };
@@ -30,7 +30,7 @@ type TimelineEntry = {
   item: DatedEvent;
 };
 
-function toDated(event: TimelineEvent): DatedEvent | null {
+function toDated(event: PublicTimelineEvent): DatedEvent | null {
   const start = eventStart(event);
   const end = eventEnd(event);
   if (!start || !end) return null;
@@ -40,11 +40,11 @@ function toDated(event: TimelineEvent): DatedEvent | null {
   return { event, startKey, endKey };
 }
 
-function categoryLabel(event: TimelineEvent) {
+function categoryLabel(event: PublicTimelineEvent) {
   return event.category ? categoryLabels[event.category] : '미분류';
 }
 
-function categoryName(event: TimelineEvent) {
+function categoryName(event: PublicTimelineEvent) {
   return categoryClass[event.category ?? 'OTHER'];
 }
 
@@ -53,7 +53,7 @@ function dayLabel(key: string) {
   return `${formatShortDay(key)} (${weekdays[date.getUTCDay()]})`;
 }
 
-function periodLabel(event: TimelineEvent, startKey: string, endKey: string) {
+function periodLabel(event: PublicTimelineEvent, startKey: string, endKey: string) {
   if (startKey === endKey) {
     if (event.allDay || !event.startsAt) return `${formatShortDay(startKey)} 종일`;
     return `${formatShortDay(startKey)} ${timeFormatter.format(new Date(event.startsAt))}`;
@@ -65,13 +65,13 @@ function periodLabel(event: TimelineEvent, startKey: string, endKey: string) {
 function EventCard({
   event, startKey, endKey, todayKey, selected, kind, onSelectEvent,
 }: {
-  event: TimelineEvent;
+  event: PublicTimelineEvent;
   startKey: string;
   endKey: string;
   todayKey: string;
   selected: boolean;
   kind: TimelineKind;
-  onSelectEvent: (event: TimelineEvent) => void;
+  onSelectEvent: (event: PublicTimelineEvent) => void;
 }) {
   const badge = mobileEventBadge(event, todayKey);
   return (

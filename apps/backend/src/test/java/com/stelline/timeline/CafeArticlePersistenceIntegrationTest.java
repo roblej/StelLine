@@ -90,8 +90,8 @@ class CafeArticlePersistenceIntegrationTest {
                         Instant.parse("2026-08-10T00:00:00Z"),
                         Instant.parse("2026-08-11T00:00:00Z")
                 ))
-                .extracting(event -> event.articleId())
-                .containsExactly(1044142L);
+                .extracting(event -> event.displayTitle())
+                .containsExactly("여름 팝업 스토어");
 
         var rejected = timelineEventService.reject(published.id(),
                 new com.stelline.timeline.dto.RejectTimelineEventRequest(published.version()));

@@ -19,6 +19,7 @@ import com.stelline.timeline.domain.TimelineEvent;
 import com.stelline.timeline.domain.TimelineEventStatus;
 import com.stelline.timeline.dto.AdminTimelineEventCounts;
 import com.stelline.timeline.dto.AdminTimelineEventPageResponse;
+import com.stelline.timeline.dto.PublicTimelineEventResponse;
 import com.stelline.timeline.dto.PublishTimelineEventRequest;
 import com.stelline.timeline.dto.RejectTimelineEventRequest;
 import com.stelline.timeline.dto.TimelineEventResponse;
@@ -209,7 +210,7 @@ public class TimelineEventService {
     }
 
     @Transactional(readOnly = true)
-    public List<TimelineEventResponse> findPublished(
+    public List<PublicTimelineEventResponse> findPublished(
             @Nullable Instant from,
             @Nullable Instant to
     ) {
@@ -239,7 +240,7 @@ public class TimelineEventService {
             );
         }
         return events.stream()
-                .map(TimelineEventResponse::from)
+                .map(PublicTimelineEventResponse::from)
                 .toList();
     }
 
