@@ -1,10 +1,14 @@
 import TimelineHome from './timeline-home';
 import VisitTracker from './visit-tracker';
+import { getPublishedServer } from './server-api';
 
-export default function Home() {
+export const dynamic = 'force-dynamic';
+
+export default async function Home() {
+  const initialEvents = await getPublishedServer();
   return (
     <>
-      <TimelineHome />
+      <TimelineHome initialEvents={initialEvents} />
       <VisitTracker />
     </>
   );

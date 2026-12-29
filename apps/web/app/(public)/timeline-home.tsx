@@ -12,6 +12,8 @@ import {
 } from './schedule-utils';
 
 const MINIMUM_DAYS = 90;
+const MAXIMUM_RANGE_DAYS = 365;
+const MAX_RANGE_OFFSET_DAYS = 180;
 const DAY_WIDTH = 58;
 const REFRESH_COOLDOWN_MS = 5000;
 const LOAD_ERROR_MESSAGE = '타임라인을 불러오지 못했습니다. 서버가 실행 중인지 확인해 주세요.';
@@ -36,9 +38,14 @@ function initialRange(events: PublicTimelineEvent[]) {
   const dated = events.flatMap(event => [eventStart(event), eventEnd(event)]).filter((date): date is Date => date !== null).sort((a, b) => a.getTime() - b.getTime());
   const today = todaySeoul();
   if (!dated.length) return { start: addDays(today, -45), days: MINIMUM_DAYS };
-  const start = new Date(Math.min(addDays(dated[0], -21).getTime(), addDays(today, -45).getTime()));
-  const end = new Date(Math.max(addDays(dated.at(-1)!, 21).getTime(), addDays(today, 45).getTime()));
-  return { start, days: Math.max(MINIMUM_DAYS, dayDistance(start, end) + 1) };
+  const earliestAllowed = addDays(today, -MAX_RANGE_OFFSET_DAYS);
+  const latestAllowed = addDays(today, MAX_RANGE_OFFSET_DAYS);
+  const rawStart = new Date(Math.min(addDays(dated[0], -21).getTime(), addDays(today, -45).getTime()));
+  const rawEnd = new Date(Math.max(addDays(dated.at(-1)!, 21).getTime(), addDays(today, 45).getTime()));
+  const start = new Date(Math.max(rawStart.getTime(), earliestAllowed.getTime()));
+  const end = new Date(Math.min(rawEnd.getTime(), latestAllowed.getTime()));
+  const days = Math.min(MAXIMUM_RANGE_DAYS, Math.max(MINIMUM_DAYS, dayDistance(start, end) + 1));
+  return { start, days };
 }
 
 function estimateContentPx(label: string, title: string, meta: string) {
@@ -82,21 +89,23 @@ function buildLanes(items: PlacedEvent[]) {
   return lanes;
 }
 
-export default function TimelineHome() {
-  const [events, setEvents] = useState<PublicTimelineEvent[]>([]);
-  const [range, setRange] = useState(() => ({ start: addDays(todaySeoul(), -45), days: MINIMUM_DAYS }));
+export default function TimelineHome({ initialEvents = null }: { initialEvents?: PublicTimelineEvent[] | null }) {
+  const hasInitialData = Array.isArray(initialEvents);
+  const seedEvents: PublicTimelineEvent[] = hasInitialData ? initialEvents : [];
+  const [events, setEvents] = useState<PublicTimelineEvent[]>(() => (hasInitialData ? seedEvents : []));
+  const [range, setRange] = useState(() => (hasInitialData ? initialRange(seedEvents) : { start: addDays(todaySeoul(), -45), days: MINIMUM_DAYS }));
   const [todayDate, setTodayDate] = useState<Date>(() => todaySeoul());
   const [selected, setSelected] = useState<PublicTimelineEvent | null>(null);
   const [activeCategory, setActiveCategory] = useState<'ALL' | Category>('ALL');
   const [hoveredRange, setHoveredRange] = useState<HoverRange | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasInitialData);
   const [error, setError] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const rangeRef = useRef(range);
   const dragRef = useRef<DragState | null>(null);
   const suppressBarClickRef = useRef(false);
   const hasInitialDesktopScrollRef = useRef(false);
-  const eventsRef = useRef<PublicTimelineEvent[]>([]);
+  const eventsRef = useRef<PublicTimelineEvent[]>(hasInitialData ? seedEvents : []);
   const inFlightRef = useRef(false);
   const lastFetchedAtRef = useRef(0);
   const requestIdRef = useRef(0);
@@ -160,7 +169,11 @@ export default function TimelineHome() {
   }, [range]);
 
   useEffect(() => {
-    fetchEvents(true);
+    if (hasInitialData) {
+      lastFetchedAtRef.current = Date.now();
+    } else {
+      fetchEvents(true);
+    }
     const onVisibilityChange = () => { if (document.visibilityState === 'visible') fetchEvents(false); };
     const onFocus = () => fetchEvents(false);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -171,7 +184,7 @@ export default function TimelineHome() {
       requestIdRef.current += 1;
       inFlightRef.current = false;
     };
-  }, [fetchEvents]);
+  }, [fetchEvents, hasInitialData]);
 
   useEffect(() => {
     let timeoutId = 0;
