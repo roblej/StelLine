@@ -7,12 +7,14 @@ on:
       - 'apps/web/**'
       - '.github/workflows/web.yml'
       - 'infra/compose.prod.yml'
+      - 'infra/public-proxy/**'
   pull_request:
     branches: [main]
     paths:
       - 'apps/web/**'
       - '.github/workflows/web.yml'
       - 'infra/compose.prod.yml'
+      - 'infra/public-proxy/**'
   workflow_dispatch:
 
 permissions:
@@ -98,7 +100,10 @@ jobs:
           )
           REMOTE="${SERVER_USER}@${SERVER_TAILSCALE_IP}"
 
+          DEPLOY_PAYLOAD_B64="$(tar -czf - infra/compose.prod.yml infra/public-proxy | base64 | tr -d '\r\n')"
+
           {
+            printf 'DEPLOY_PAYLOAD_B64=%q\n' "$DEPLOY_PAYLOAD_B64"
             printf 'GHCR_TOKEN=%q\n' "$GHCR_TOKEN"
             printf 'GHCR_ACTOR=%q\n' "$GHCR_ACTOR"
             printf 'FE_IMAGE_TAG=%q\n' "$IMAGE_TAG"
@@ -110,13 +115,9 @@ jobs:
           trap cleanup EXIT
           cd "$HOME/StelLine"
           test -f .env || { echo "Missing ~/StelLine/.env on server" >&2; exit 1; }
-          mkdir -p "$HOME/StelLine/infra"
-          cat > "$HOME/StelLine/infra/compose.prod.yml" <<'COMPOSE_EOF'
-          REMOTE_DEPLOY
-            cat infra/compose.prod.yml
-            cat <<'REMOTE_DEPLOY'
-          COMPOSE_EOF
+          printf '%s' "$DEPLOY_PAYLOAD_B64" | base64 -d | tar -xzf - -C "$HOME/StelLine"
           test -f infra/compose.prod.yml || { echo "Missing ~/StelLine/infra/compose.prod.yml" >&2; exit 1; }
+          test -f infra/public-proxy/nginx.conf || { echo "Missing ~/StelLine/infra/public-proxy/nginx.conf" >&2; exit 1; }
           touch "$HOME/StelLine/.deploy.env"
           chmod 600 "$HOME/StelLine/.deploy.env"
           tmp="$(mktemp "$HOME/StelLine/.deploy.env.XXXXXX")"
@@ -127,6 +128,27 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull frontend
           docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps frontend
+          if docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml config --services | grep -qx 'public-proxy'; then
+            grep -Eq '^[[:space:]]*CLOUDFLARE_TUNNEL_TOKEN=[^[:space:]#]+' .env || { echo "CLOUDFLARE_TUNNEL_TOKEN is required when public profile is enabled" >&2; exit 1; }
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml pull public-proxy cloudflared
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps --force-recreate public-proxy
+            healthy=0
+            for _ in $(seq 1 30); do
+              if docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml exec -T public-proxy wget -q -O /dev/null http://127.0.0.1/healthz; then
+                healthy=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$healthy" -ne 1 ]; then
+              echo "public-proxy did not become healthy" >&2
+              exit 1
+            fi
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml exec -T public-proxy sh -c 'out="$(wget -S -O /dev/null http://127.0.0.1/admin 2>&1 || true)"; printf "%s\n" "$out" | grep -q "HTTP/1.1 404"' || { echo "public-proxy /admin is not blocked with 404" >&2; exit 1; }
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps cloudflared
+          else
+            docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml rm -sf public-proxy cloudflared
+          fi
           REMOTE_DEPLOY
           } | ssh "${SSH_OPTS[@]}" "$REMOTE" 'flock -w 300 /tmp/stelline-deploy.lock bash -s'
 

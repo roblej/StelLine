@@ -239,3 +239,12 @@ sudo loginctl enable-linger "$USER"
    ```
 
    서버의 백엔드/모니터링 설정을 갱신한 뒤에는 `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d backend prometheus grafana`로 반영하고, Grafana 프로비저닝 파일 변경 사항은 `docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml restart grafana`로 재적용합니다.
+
+## 9. 공개 노출 (Cloudflare Tunnel + `public` 프로필)
+
+외부 공개가 필요하면 `COMPOSE_PROFILES=public`(모니터링과 함께 쓰면 `monitoring,public`)을 설정하고 `.env`에 `CLOUDFLARE_TUNNEL_TOKEN`을 채웁니다. `public` 프로필은 내부 전용 `public-proxy`(Nginx, 포트 게시 없음)와 `cloudflared`를 함께 기동합니다.
+
+- Cloudflare Zero Trust → **Networks → Tunnels**에서 터널을 만들고 Public Hostname의 Service 대상을 `http://public-proxy:80`으로 지정합니다.
+- `public-proxy`는 `/`, `/_next/static/`, `/favicon.ico`, `/robots.txt`, `/api/v1/timeline-events`(GET/HEAD)와 `/healthz`만 허용하고 나머지는 404로 차단합니다. `/admin`, `/api/v1/admin/*`, `/api/v1/notifications/*`, `/api/v1/naver/*`, `/actuator/*`는 계속 Tailscale에서만 접근할 수 있습니다.
+- `Frontend CI/CD`는 `infra/compose.prod.yml`과 `infra/public-proxy/`를 서버에 동기화하며, `public` 프로필이 활성화된 서버에서는 `public-proxy`를 `--force-recreate`로 재생성하고 `cloudflared`를 갱신합니다.
+- `bootstrap.sh`는 `monitoring` 프로필의 Grafana/Discord 비밀값과 `public` 프로필의 `CLOUDFLARE_TUNNEL_TOKEN`이 비어 있으면 스택 기동 전에 오류로 중단합니다.

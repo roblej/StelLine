@@ -167,6 +167,10 @@ system_phase() {
     install -d -m 0755 "$STELLINE_DIR/infra"
     install -m 0644 "$REPO_DIR/infra/compose.prod.yml" "$STELLINE_DIR/infra/compose.prod.yml"
   fi
+  if [[ ! -f "$STELLINE_DIR/infra/public-proxy/nginx.conf" ]]; then
+    install -d -m 0755 "$STELLINE_DIR/infra/public-proxy"
+    install -m 0644 "$REPO_DIR/infra/public-proxy/nginx.conf" "$STELLINE_DIR/infra/public-proxy/nginx.conf"
+  fi
 
   if [[ ! -f "$ENV_FILE" ]]; then
     install -m 0600 "$REPO_DIR/infra/env/.env.example" "$ENV_FILE"
@@ -274,6 +278,19 @@ stack_phase() {
     warn "Skipping 'docker compose pull/up': $ENV_FILE must define non-empty DB_PASSWORD and TAILSCALE_IP."
     warn "Update $ENV_FILE and re-run this script to start StelLine."
     return 0
+  fi
+
+  COMPOSE_PROFILES_VALUE="$(env_value COMPOSE_PROFILES "$ENV_FILE")"
+  PROFILE_LIST=",${COMPOSE_PROFILES_VALUE//[[:space:]]/},"
+  if [[ "$PROFILE_LIST" == *",monitoring,"* ]]; then
+    [[ -n "$(env_value GRAFANA_ADMIN_PASSWORD "$ENV_FILE")" ]] || \
+      die "COMPOSE_PROFILES includes monitoring but GRAFANA_ADMIN_PASSWORD is empty in $ENV_FILE."
+    [[ -n "$(env_value DISCORD_ALERT_WEBHOOK_URL "$ENV_FILE")" ]] || \
+      die "COMPOSE_PROFILES includes monitoring but DISCORD_ALERT_WEBHOOK_URL is empty in $ENV_FILE."
+  fi
+  if [[ "$PROFILE_LIST" == *",public,"* ]]; then
+    [[ -n "$(env_value CLOUDFLARE_TUNNEL_TOKEN "$ENV_FILE")" ]] || \
+      die "COMPOSE_PROFILES includes public but CLOUDFLARE_TUNNEL_TOKEN is empty in $ENV_FILE."
   fi
 
   COMPOSE=("${DOCKER[@]}" compose --env-file "$ENV_FILE" --env-file "$DEPLOY_ENV_FILE" -f "$STELLINE_DIR/infra/compose.prod.yml")
