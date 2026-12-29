@@ -34,7 +34,7 @@ adb shell pm list packages | rg -i 'naver|cafe'
 ## 빌드
 
 ```bash
-cd AlertApp
+cd apps/alert-app
 ./gradlew assembleDebug
 ```
 

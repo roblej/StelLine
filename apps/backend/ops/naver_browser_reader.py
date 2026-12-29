@@ -1,4 +1,4 @@
-"""Read an exact Naver Cafe article through the dedicated m8 Chromium profile."""
+"""Read an exact Naver Cafe article through the dedicated Chromium profile."""
 
 import hmac
 import itertools

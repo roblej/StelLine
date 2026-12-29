@@ -1,20 +1,90 @@
-# StelLine BE
+# StelLine
 
-이 문서는 [운영 브랜치 `production`](https://github.com/roblej/StelLine-BE/tree/production)을 기준으로 합니다. 로컬에서 운영과 같은 코드로 실행하려면 해당 브랜치를 사용합니다.
+스텔라이브의 방송 일정과 굿즈 판매·오프라인 행사 등 기간성 공지를 한눈에 확인할 수 있는 비공식 타임라인 서비스입니다.
+네이버 카페 공지를 자동으로 수집하고 LLM으로 일정을 구조화한 뒤, 관리자 검수를 거친 일정만 공개 타임라인에 노출합니다.
 
-스텔라이브 네이버 카페 공지를 수집해 관리자 검수용 타임라인 초안으로 만드는 백엔드입니다.
+## 주요 기능
 
-- [AlertApp](./AlertApp/README.md)은 Ubuntu Server의 Waydroid에서 네이버 카페 앱 알림을 받아 Spring 서버에 전달합니다.
-- [Server](./Server/README.md)는 알림 수신, 게시글 조회, Ollama 분석, PostgreSQL 저장과 공개·관리자 API를 담당합니다.
+- **실시간 방송·일정 타임라인**: 공개 타임라인에서 게시된 일정을 카테고리별 색상과 기간으로 확인하고, 원문 네이버 카페 게시글로 이동할 수 있습니다.
+- **네이버 카페 공지 수집 및 LLM 일정 추출**: Android 앱이 네이버 카페 새 공지 알림을 수집해 서버로 전달하고, 분석 워커가 게시글 본문을 읽어 Ollama 기반 LLM으로 일정 제목·기간·분류 초안을 생성합니다.
+- **관리자 대시보드**: 초안 검수·승인·반려, 게시 중인 일정 수정 및 게시 내리기, 원문 대조와 낙관적 잠금(`version`) 기반 동시 수정 보호를 지원합니다.
+- **방문자 분석**: 공개 타임라인 방문을 IP 해시 기반으로 집계하고 일별 요약과 Prometheus/Grafana 지표로 시각화합니다.
 
-## 수집과 검수
+## 저장소 구조
 
-1. AlertApp이 네이버 카페 알림을 `POST /api/v1/notifications/naver-cafe`로 전달합니다.
-2. 분석이 설정된 카페의 알림은 분석 큐에 들어갑니다. 워커는 알림에 해당하는 글을 식별하고 제목과 본문으로 일정 제목, 기간, 분류를 추출합니다.
-3. 분석 결과는 PostgreSQL에 검수용 초안으로 저장됩니다. 관리자가 승인하면 공개 타임라인에 표시되며, 이미 게시된 일정도 반려해 공개 목록에서 내릴 수 있습니다.
-4. 분석 큐 대상 외의 알림은 설정된 대상 카페에 대해 공개 검색으로 제목이 정확히 일치하는 게시글을 찾고 초안을 저장합니다.
+```text
+StelLine/
+├── apps/
+│   ├── web/        # Next.js 공개 타임라인 및 관리자 화면
+│   ├── backend/    # Spring Boot API·공지 수집·LLM 분석·방문자 집계
+│   └── alert-app/  # 네이버 카페 알림 수집 Android 앱
+├── infra/          # Docker Compose, Nginx, 모니터링, Tailscale/GHCR 배포
+├── docs/           # 초기 기획 문서
+└── .github/        # CI/CD 워크플로
+```
 
-## 실행과 배포
+## 아키텍처
 
-- 로컬 실행에는 Java 21과 PostgreSQL이 필요합니다. 실행 명령, 환경 변수, API 예시는 [서버 README](./Server/README.md)에 있습니다.
-- GitHub Actions가 서버 테스트를 실행합니다. `production` 브랜치에 푸시하면 테스트 통과 후 `ghcr.io/roblej/stelline-be:production` 이미지를 발행합니다. 워크플로 정의는 [backend.yml](https://github.com/roblej/StelLine-BE/blob/production/.github/workflows/backend.yml)에서 확인할 수 있습니다.
+```mermaid
+flowchart TB
+    subgraph Public["공개 인터넷"]
+        User["사용자 브라우저"]
+        CF["Cloudflare Tunnel"]
+    end
+
+    subgraph Tailscale["Tailscale 내부 네트워크"]
+        Admin["관리자 브라우저"]
+        Prom["Prometheus / Grafana<br/>Discord Alerting"]
+        AlertApp["Android AlertApp<br/>네이버 카페 알림 수집"]
+        Nginx["Public Nginx Proxy<br/>allowlist · rate limit<br/>HSTS · CSP"]
+        Web["Next.js Web<br/>공개 타임라인 · /admin"]
+        Backend["Spring Boot Backend<br/>인증 · 공지 수집 · LLM 분석 · 방문자 집계"]
+        DB[("PostgreSQL")]
+        Ollama["Ollama<br/>(선택적 로컬 LLM)"]
+    end
+
+    User --> CF --> Nginx --> Web --> Backend --> DB
+    Admin --> Web
+    AlertApp -->|Bearer token| Backend
+    Backend --> Ollama
+    Prom -->|/actuator/prometheus| Backend
+```
+
+- 공개 트래픽은 Cloudflare Tunnel을 통해 `public-proxy`(Nginx)로만 유입되며, 허용된 공개 경로 외에는 404로 차단합니다.
+- 관리자·수집기·모니터링 엔드포인트는 Tailscale 내부 네트워크에서만 접근할 수 있습니다.
+
+## 기술 스택
+
+| 영역 | 기술 |
+| --- | --- |
+| Frontend | Next.js 15, React 19, TypeScript |
+| Backend | Java 21, Spring Boot 4, Spring Security, Spring Data JPA, Flyway |
+| Database | PostgreSQL 17 (테스트용 H2) |
+| LLM | Ollama 기반 로컬 일정 추출 워커 |
+| Android | Android SDK (Java 17), 네이버 카페 알림 리스너 |
+| Infra / Ops | Docker Compose, Nginx, Cloudflare Tunnel, Tailscale, GitHub Actions, GHCR |
+| Monitoring | Prometheus, Grafana, Discord Webhook Alerting |
+
+## 보안 및 운영
+
+- **관리자 인증**: Spring Security 세션 기반 로그인과 BCrypt 비밀번호 해시를 사용하며, 세션 쿠키는 `HttpOnly`, `SameSite=Lax`, `SESSION_COOKIE_SECURE` 환경 변수로 `Secure` 속성을 제어합니다.
+- **수집기 인증**: 컬렉터·하트비트 엔드포인트는 `COLLECTOR_API_TOKEN` Bearer 토큰으로 보호하며, 운영 Compose에서는 토큰 미설정 시 기동을 즉시 실패하도록 검증합니다.
+- **엣지 보호**: 공개 Nginx 프록시에서 경로 allowlist, 요청 속도 제한(rate limit), HSTS, CSP, `X-Frame-Options` 등 보안 헤더를 적용합니다.
+- **네트워크 격리**: 관리자 화면, DB, Prometheus/Grafana, 수집기 API는 Tailscale 내부 네트워크로 격리하고 공개 포트를 최소화합니다.
+- **데이터 관리**: Flyway 버전별 마이그레이션으로 스키마를 관리하고, 방문자 로그는 해시된 IP와 보존 기간 정책으로 운영합니다.
+- **테스트**: 외부 Naver 인증 없이 모의 응답과 H2 기반 통합 테스트로 수집·분석·인증·타임라인 흐름을 검증합니다.
+- **모니터링**: `/actuator/prometheus` 지표를 Prometheus로 수집하고 Grafana 대시보드와 Discord 경보로 세션 만료·수집기 침묵 등을 감지합니다.
+
+## 문서
+
+- [프론트엔드 (`apps/web`)](./apps/web/README.md)
+- [백엔드 (`apps/backend`)](./apps/backend/README.md)
+- [Android 알림 수집기 (`apps/alert-app`)](./apps/alert-app/README.md)
+- [운영 인프라 (`infra`)](./infra/README.md)
+- [초기 기획 문서 (`docs/PROJECT_PLAN.md`)](./docs/PROJECT_PLAN.md)
+
+## 면책 조항 및 라이선스
+
+본 프로젝트는 스텔라이브 및 네이버와 공식적으로 관련이 없는 비공식 팬 프로젝트이며, 모든 상표와 콘텐츠의 권리는 각 권리자에게 있습니다.
+
+이 프로젝트는 [MIT License](./LICENSE)로 배포됩니다.

@@ -38,3 +38,9 @@ secrets.properties
 !**/.env.example
 *.dump
 *.csv
+
+# LLM evaluation private fixtures
+apps/backend/src/test/resources/eval/fixtures/private/*.json
+
+# Local agent instructions
+AGENTS.md

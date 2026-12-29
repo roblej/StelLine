@@ -1,6 +1,6 @@
 # StelLine Server
 
-이 문서의 실행 명령과 API는 [운영 브랜치 `production`](https://github.com/roblej/StelLine-BE/tree/production)을 기준으로 합니다.
+이 문서는 현재 모노레포의 `apps/backend` 구현을 기준으로 합니다.
 
 네이버 카페 공지를 수집하고 PostgreSQL에 타임라인 초안을 저장하는 Spring Boot 서버입니다. 애플리케이션명과 Gradle 프로젝트명은 `stelline-server`입니다.
 
@@ -12,7 +12,7 @@
 ## 준비
 
 NAVER Cloud Platform의 NAVER API HUB 애플리케이션에서 검색 API를 사용할 수
-있도록 설정하고 클라이언트 ID와 시크릿을 `Server/.env`에 입력한다.
+있도록 설정하고 클라이언트 ID와 시크릿을 `apps/backend/.env`에 입력한다.
 
 ```dotenv
 NAVER_CLIENT_ID=발급받은-클라이언트-ID
@@ -31,7 +31,7 @@ DB_PASSWORD=변경할-비밀번호
 Docker Compose로 PostgreSQL 17과 영속 볼륨을 실행한다.
 
 ```shell
-cd Server
+cd apps/backend
 docker compose up -d postgres
 docker compose ps
 ```
@@ -82,7 +82,7 @@ docker compose ps
 Java 21이 필요하다.
 
 ```shell
-cd Server
+cd apps/backend
 ./gradlew bootRun
 ```
 
@@ -233,8 +233,8 @@ curl --get 'http://localhost:8080/api/v1/timeline-events' \
   --data-urlencode 'to=2026-08-31T23:59:59+09:00'
 ```
 
-관리자 API 인증은 아직 추가하지 않았으므로 외부에 서버를 공개하기 전에
-Spring Security 구성이 필요하다.
+관리자 API는 Spring Security 세션 로그인(BCrypt 비밀번호 해시)으로 보호된다.
+수집기 알림·하트비트 엔드포인트는 `COLLECTOR_API_TOKEN` Bearer 토큰 인증을 사용한다.
 
 ## 검증
 
@@ -262,7 +262,7 @@ Spring Security 구성이 필요하다.
   바뀌면 추출 규칙을 함께 조정해야 한다.
 - `exactMatch: null`은 해당 게시글이 존재하지 않는다는 증거가 아니다.
 - 작성자 검증은 Android 알림 수집 단계에서 해야 한다.
-- 알림 수신 API의 기기 인증과 요청 서명은 아직 구현하지 않았다.
+- 알림 수신 API는 공유 컬렉터 토큰으로 인증하며, 기기별 인증과 요청 서명은 아직 구현하지 않았다.
 - 검색 API 호출량 제한과 운영 정책을 따라야 한다.
 - 검색 누락 시 네이버 카페 앱의 공유 버튼을 자동 조작하는 대체 경로는 아직
   구현하지 않았다.
@@ -276,7 +276,7 @@ Ollama가 추출한 기간과 분류, 원문의 날짜 근거를 확인해 타�
 없으면 제목만 있는 승인 대기 초안을 남긴다. 본문을 읽지 못한 작업은 재시도한다. 테스트 카페 일정은 관리자 화면에서 볼 수
 있으며 공개 타임라인에 게시할 수 없다.
 
-m8 백엔드에 다음 환경 변수를 설정한다. 운영 카페 번호와 공지 메뉴는
+운영 서버 백엔드에 다음 환경 변수를 설정한다. 운영 카페 번호와 공지 메뉴는
 `stelline.naver-board`에서 가져온다.
 
 ```dotenv
@@ -292,8 +292,8 @@ CAFE_ANALYSIS_MODEL=설치한_모델
 
 공개 상세 조회가 401 또는 403이면, `CAFE_ARTICLE_BROWSER_URL`과
 `CAFE_ARTICLE_BROWSER_TOKEN`이 설정된 서버는 로그인한 Chromium 프로필을
-통해 동일한 카페 ID와 글 번호로 다시 조회한다. m8의
-`ops/naver_browser_reader.py`는 지정한 Docker 브리지에만 바인딩하고 고정
-카페 ID 목록과 토큰을 확인한다. 브라우저의 디버깅 포트는 m8의 루프백에 두고,
+통해 동일한 카페 ID와 글 번호로 다시 조회한다. 운영 서버의
+`apps/backend/ops/naver_browser_reader.py`는 지정한 Docker 브리지에만 바인딩하고 고정
+카페 ID 목록과 토큰을 확인한다. 브라우저의 디버깅 포트는 운영 서버의 루프백에 두고,
 로그인 화면이 필요할 때 SSH 터널로 접근한다. 로그인 세션은 해당 Chromium
 프로필에 보관된다.

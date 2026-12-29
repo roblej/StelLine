@@ -1,14 +1,13 @@
-# StelLine FE
-
-이 문서는 [타임라인 프론트엔드 브랜치](https://github.com/roblej/StelLine-FE/tree/agent/timeline-frontend)의 구현을 기준으로 합니다. 아래 명령은 해당 브랜치에서 실행합니다.
+# StelLine Web
 
 스텔라이브 일정을 보여주는 Next.js 타임라인과 관리자 화면입니다.
 
 ## 로컬 실행
 
-Node.js 22와 실행 중인 [StelLine 백엔드](https://github.com/roblej/StelLine-BE)가 필요합니다.
+Node.js 22와 실행 중인 [StelLine 백엔드](../backend/README.md)가 필요합니다. 명령은 `apps/web` 디렉터리에서 실행합니다.
 
 ```shell
+cd apps/web
 npm ci
 npm run dev
 ```
@@ -28,11 +27,11 @@ npm run dev
 
 로컬에서 `npm run build`로 빌드를 확인하고, `npm start`로 빌드 결과를 실행합니다. 서버의 Docker 이미지는 내부 백엔드 주소 `http://backend:8080`을 사용합니다.
 
-m8에서 상위 `StelLine` 디렉터리의 Compose 설정으로 프론트엔드를 갱신합니다.
+운영 서버의 저장소 루트에서 `infra/compose.prod.yml`로 프론트엔드를 갱신합니다.
 
 ```shell
-docker compose -f compose.prod.yml build frontend
-docker compose -f compose.prod.yml up -d --no-deps frontend
+docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml build frontend
+docker compose --env-file .env --env-file .deploy.env -f infra/compose.prod.yml up -d --no-deps frontend
 ```
 
 Compose는 프론트엔드를 호스트의 `3100` 포트에 연결합니다.
