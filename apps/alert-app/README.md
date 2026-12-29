@@ -18,6 +18,8 @@
 - 설정한 Spring 서버로 알림 payload HTTP POST
 - 전송 성공·실패 상태와 HTTP 응답을 수집 로그에 기록
 - 같은 알림을 대표하는 묶음 요약 알림은 저장하되 서버 전송은 생략
+- 설정한 `COLLECTOR_API_TOKEN`을 `Authorization: Bearer` 헤더로 전송(비어 있으면 헤더 생략)
+- 기기 ID·리스너 연결 상태·수신/전송/재전송 카운터를 heartbeat로 주기 보고(연결 시·알림 전송 후·5분 주기, 실패 알림 재전송 포함)
 
 기본 네이버 카페 package 설정:
 
@@ -70,7 +72,13 @@ adb devices
 
 ```text
 POST {서버 주소}/api/v1/notifications/naver-cafe
+POST {서버 주소}/api/v1/notifications/heartbeat
 ```
+
+서버에 `COLLECTOR_API_TOKEN`을 설정한 경우 앱 설정에 같은 값을 입력하면 두
+요청 모두 `Authorization: Bearer <token>` 헤더로 전송됩니다. 토큰을 비워 두면
+인증 헤더를 보내지 않습니다. heartbeat 요청은 기기 ID, 리스너 연결 상태, 수신·전송
+성공·실패 카운터와 재전송 대기 건수를 서버에 보고합니다.
 
 개발 환경별 서버 주소:
 

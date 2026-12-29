@@ -9,6 +9,18 @@
 - 분석 워커가 활성화되어 있고 알림의 카페명이 설정과 일치하면 작업을 분석 큐에 등록합니다. 워커는 게시글을 식별해 제목과 본문을 분석합니다. 설정은 [카페 알림 로컬 분석](#카페-알림-로컬-분석)을 참고하세요.
 - 그 외에는 네이버 공개 검색 결과에서 대상 카페와 정규화된 제목이 정확히 일치하는 게시글을 찾습니다. 게시글 번호로 중복을 확인하고, 공지 목록에 같은 번호가 있으면 작성자와 게시 시각 등의 정보를 보강해 초안을 저장합니다.
 
+## 일정 처리 파이프라인
+
+```mermaid
+flowchart LR
+    A["네이버 카페 새 공지 알림<br/>(Android AlertApp)"] --> B["게시글 식별·본문 수집<br/>(Spring Boot)"]
+    B --> C["LLM 일정 구조화<br/>(Ollama Worker)"]
+    C --> D["초안 저장<br/>(DRAFT)"]
+    D --> E["관리자 원문 대조·검수<br/>(/admin)"]
+    E -->|승인| F["공개 타임라인 게시<br/>(PUBLISHED)"]
+    E -->|반려·철회| G["비공개 처리<br/>(REJECTED)"]
+```
+
 ## 준비
 
 NAVER Cloud Platform의 NAVER API HUB 애플리케이션에서 검색 API를 사용할 수
@@ -234,7 +246,21 @@ curl --get 'http://localhost:8080/api/v1/timeline-events' \
 ```
 
 관리자 API는 Spring Security 세션 로그인(BCrypt 비밀번호 해시)으로 보호된다.
-수집기 알림·하트비트 엔드포인트는 `COLLECTOR_API_TOKEN` Bearer 토큰 인증을 사용한다.
+세션 쿠키는 `HttpOnly`, `SameSite=Lax`를 사용하며, `Secure` 속성은
+`SESSION_COOKIE_SECURE` 환경 변수(기본 `false`)로 제어한다.
+수집기 알림·하트비트 엔드포인트는 `COLLECTOR_API_TOKEN` Bearer 토큰 인증을
+사용한다. 운영 Compose(`infra/compose.prod.yml`)는 토큰이 비어 있으면 기동 시
+즉시 실패한다.
+
+## 방문자 집계
+
+- 공개 타임라인은 `POST /api/v1/visits`로 방문을 기록한다. 서버는 원문 IP 대신
+  `VISITOR_HASH_SALT`와 방문 날짜를 섞은 SHA-256 해시로 방문자를 구분한다.
+- 일별 조회수·고유 방문자·봇 조회수 요약과 해시 기반 고유 방문 기록을 저장하며,
+  `VISITOR_RETENTION_DAYS`(기본 90일)보다 오래된 로그는 매일 04:00
+  (`VISITOR_TIMEZONE`, 기본 `Asia/Seoul`)에 정리한다.
+- 집계 지표는 `stelline.visitor.*` 이름으로 `/actuator/prometheus`에 노출되며,
+  Prometheus·Grafana 대시보드에서 조회한다.
 
 ## 검증
 
@@ -243,7 +269,8 @@ curl --get 'http://localhost:8080/api/v1/timeline-events' \
 ./gradlew build
 ```
 
-테스트는 실제 네이버 인증값 없이 모의 응답으로 다음을 검증한다.
+통합 테스트는 H2(`MODE=PostgreSQL`)와 모의 응답을 사용하므로 외부 네이버
+인증이나 PostgreSQL 없이 실행할 수 있다. 테스트는 다음을 검증한다.
 
 - 대상 카페 결과만 선택
 - HTML 및 공백을 정규화한 정확한 제목 비교
