@@ -363,17 +363,16 @@ export default function TimelineHome() {
 
       <section className="hero">
         <div className="hero-copy">
-          <p className="eyebrow"><span className="eyebrow-dot" />STELLIVE FAN TIMELINE · CELESTIAL DAYLIGHT</p>
+          <p className="eyebrow"><span className="eyebrow-dot" />STELLIVE FAN TIMELINE</p>
           <h1>스텔라이브 타임라인</h1>
           <p className="hero-sub">
-            <strong>단 하나의 규칙</strong>으로 정리했습니다: 실제 기간은 <strong>파스텔 막대</strong>로 표시하고,
-            제목이 막대보다 길면 하루짜리든 짧은 기간이든 모두 <strong>오른쪽 유리 꼬리표</strong>로 이어서 잘림 없이 보여줍니다.
+            스텔라이브 멤버들의 방송·공지·이벤트 일정을 한눈에 확인하세요.
           </p>
         </div>
         <div className="hero-meta">
           <div className="legend-pill">
             <span className="legend-item"><span className="legend-bar" />기간 안에 제목 포함</span>
-            <span className="legend-item"><span className="legend-tail"><span className="legend-tail-a" /><span className="legend-tail-b" /></span>실제 기간 + 유리 꼬리표</span>
+            <span className="legend-item"><span className="legend-tail"><span className="legend-tail-a" /><span className="legend-tail-b" /></span>짧은 일정 (제목 연장)</span>
           </div>
           <button className="today-btn" type="button" onClick={() => scrollToToday(true)}>✦ 오늘로 이동</button>
         </div>
@@ -483,9 +482,11 @@ export default function TimelineHome() {
                         }
                         return (
                           <button key={event.id} {...commonProps}>
-                            <span className="bar-sticky">
-                              <span className="bar-cat">{label}</span>
-                              <span className="bar-title">{event.displayTitle}</span>
+                            <span className="bar-track">
+                              <span className="bar-sticky">
+                                <span className="bar-cat">{label}</span>
+                                <span className="bar-title">{event.displayTitle}</span>
+                              </span>
                             </span>
                             <span className="bar-dday">{meta}</span>
                           </button>
@@ -503,7 +504,6 @@ export default function TimelineHome() {
 
       <footer className="footer">
         <span>STEL·LINE</span>
-        <span>MADE FOR THE STARLIGHT</span>
       </footer>
     </main>
 
