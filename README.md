@@ -5,7 +5,7 @@
 [![Web CI](https://github.com/roblej/StelLine/actions/workflows/web.yml/badge.svg)](https://github.com/roblej/StelLine/actions/workflows/web.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](./LICENSE)
 
-스텔라이브의 방송 일정과 굿즈 판매·오프라인 행사 등 기간성 공지를 한눈에 확인할 수 있는 비공식 타임라인 서비스입니다.  
+스텔라이브의 굿즈 판매·오프라인 행사·음원 발매 등 공식 공지 기반의 기간성 일정을 한눈에 확인할 수 있는 비공식 타임라인 서비스입니다.  
 네이버 카페 공지를 자동으로 수집하고 LLM으로 일정을 구조화한 뒤, 관리자 검수를 거친 일정만 공개 타임라인에 노출합니다.
 
 > **배포 서비스**: [https://stelline.date](https://stelline.date/)
@@ -31,7 +31,7 @@
 
 ## 주요 기능
 
-- **실시간 방송·일정 타임라인**: 공개 타임라인에서 게시된 일정을 카테고리별 색상과 기간으로 확인하고, 원문 네이버 카페 게시글로 이동할 수 있습니다.
+- **기간성 공지·이벤트 타임라인**: 공개 타임라인에서 게시된 일정을 카테고리별 색상과 기간으로 확인하고, 원문 네이버 카페 게시글로 이동할 수 있습니다.
 - **네이버 카페 공지 수집 및 LLM 일정 추출**: Android 앱이 네이버 카페 새 공지 알림을 수집해 서버로 전달하고, 분석 워커가 게시글 본문을 읽어 Ollama 기반 LLM으로 일정 제목·기간·분류 초안을 생성합니다.
 - **관리자 대시보드**: 초안 검수·승인·반려, 게시 중인 일정 수정 및 게시 내리기, 원문 대조와 낙관적 잠금(`version`) 기반 동시 수정 보호를 지원합니다.
 - **방문자 분석**: 공개 타임라인 방문을 IP 해시 기반으로 집계하고 일별 요약과 Prometheus/Grafana 지표로 시각화합니다.
