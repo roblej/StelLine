@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { getPublished } from './api';
 import { formatDate } from '../shared/format';
 import type { Category, PublicTimelineEvent } from '../shared/types';
@@ -15,6 +15,7 @@ const MINIMUM_DAYS = 90;
 const MAXIMUM_RANGE_DAYS = 365;
 const MAX_RANGE_OFFSET_DAYS = 180;
 const DAY_WIDTH = 58;
+const MAX_TAILED_DAYS = 3;
 const REFRESH_COOLDOWN_MS = 5000;
 const LOAD_ERROR_MESSAGE = '타임라인을 불러오지 못했습니다. 서버가 실행 중인지 확인해 주세요.';
 
@@ -28,6 +29,8 @@ type PlacedEvent = {
   spanDays: number;
   meta: string;
   tailed: boolean;
+  truncated: boolean;
+  expandWidth: number;
   visualEnd: number;
 };
 type DragState = { pointerId: number; startX: number; startScroll: number; moved: boolean; captured: boolean };
@@ -48,8 +51,21 @@ function initialRange(events: PublicTimelineEvent[]) {
   return { start, days };
 }
 
+function estimateTextPx(text: string, widePx: number, narrowPx: number, spacePx: number): number {
+  let total = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) total += spacePx;
+    else if (/^[\x21-\x7E]$/.test(ch)) total += narrowPx;
+    else total += widePx;
+  }
+  return total;
+}
+
 function estimateContentPx(label: string, title: string, meta: string) {
-  return (label.length * 11 + 26) + (title.length * 12.6) + (meta.length * 7.5 + 24) + 34;
+  const labelPx = estimateTextPx(label, 10.2, 6.4, 3.2) + 16;
+  const titlePx = estimateTextPx(title, 12.0, 7.5, 3.6);
+  const metaPx = estimateTextPx(meta, 10.5, 6.6, 3.5);
+  return labelPx + titlePx + metaPx + 48;
 }
 
 function placeEvents(events: PublicTimelineEvent[], viewStart: Date, dayCount: number, todayIdx: number): PlacedEvent[] {
@@ -66,15 +82,20 @@ function placeEvents(events: PublicTimelineEvent[], viewStart: Date, dayCount: n
     const meta = spanDays === 1 && !event.allDay && event.startsAt
       ? timeFormatter.format(new Date(event.startsAt))
       : ddayLabel(startIdx, endIdx, todayIdx);
-    const tailed = estimateContentPx(label, event.displayTitle, meta) > spanDays * DAY_WIDTH - 12;
+    const barWidth = spanDays * DAY_WIDTH - 12;
+    const contentPx = estimateContentPx(label, event.displayTitle, meta);
+    const overflows = contentPx > barWidth;
+    const tailed = spanDays <= MAX_TAILED_DAYS && overflows;
+    const truncated = !tailed && overflows;
+    const expandWidth = truncated ? Math.min(560, Math.max(barWidth, Math.ceil(contentPx) + 20)) : barWidth;
     let visualEnd = endIdx;
     if (tailed) {
-      const catPx = spanDays === 1 ? label.length * 11 + 28 : 0;
-      const tailPx = catPx + event.displayTitle.length * 12.6 + meta.length * 7.5 + 32 + 28;
+      const catPx = spanDays === 1 ? estimateTextPx(label, 10.2, 6.4, 3.2) + 24 : 0;
+      const tailPx = catPx + estimateTextPx(event.displayTitle, 12.0, 7.5, 3.6) + estimateTextPx(meta, 10.5, 6.6, 3.5) + 56;
       const totalPx = spanDays * DAY_WIDTH + tailPx;
       visualEnd = startIdx + Math.max(spanDays, Math.ceil(totalPx / DAY_WIDTH)) - 1;
     }
-    return [{ event, className: categoryClass[category], label, startIdx, endIdx, spanDays, meta, tailed, visualEnd }];
+    return [{ event, className: categoryClass[category], label, startIdx, endIdx, spanDays, meta, tailed, truncated, expandWidth, visualEnd }];
   });
 }
 
@@ -488,13 +509,11 @@ export default function TimelineHome({ initialEvents = null }: { initialEvents?:
                   {lanes.map((lane, laneIndex) => (
                     <div className="lane-row" key={`lane-${laneIndex}`}>
                       {lane.map(item => {
-                        const { event, className, label, startIdx, endIdx, spanDays, meta, tailed } = item;
-                        const sizeStyle = tailed
-                          ? { left: startIdx * DAY_WIDTH + 6 }
-                          : { left: startIdx * DAY_WIDTH + 6, width: spanDays * DAY_WIDTH - 12 };
+                        const { event, className, label, startIdx, endIdx, spanDays, meta, tailed, truncated, expandWidth } = item;
+                        const sizeStyle: CSSProperties = tailed ? { left: startIdx * DAY_WIDTH + 6 } : ({ left: startIdx * DAY_WIDTH + 6, '--bar-w': `${spanDays * DAY_WIDTH - 12}px`, '--bar-expand-w': `${expandWidth}px` } as CSSProperties);
                         const commonProps = {
                           type: 'button' as const,
-                          className: `${tailed ? 'tailed-event' : 'event-bar'} ${className}${selected?.id === event.id ? ' selected' : ''}`,
+                          className: `${tailed ? 'tailed-event' : 'event-bar'} ${className}${!tailed && truncated ? ' is-truncated' : ''}${selected?.id === event.id ? ' selected' : ''}`,
                           style: sizeStyle,
                           title: event.displayTitle,
                           'aria-label': `${label} ${event.displayTitle} ${meta}`,
@@ -507,7 +526,7 @@ export default function TimelineHome({ initialEvents = null }: { initialEvents?:
                         if (tailed) {
                           return (
                             <button key={event.id} {...commonProps}>
-                              <span className="tailed-span" style={{ width: spanDays * DAY_WIDTH - 6 }}>
+                              <span className={spanDays > 1 ? 'tailed-span tailed-span-multi' : 'tailed-span'} style={{ width: spanDays * DAY_WIDTH - 6 }}>
                                 {spanDays === 1
                                   ? <span className="tailed-star">✦</span>
                                   : <><span className="bar-cat">{label}</span><span className="tailed-days">{spanDays}일</span></>}

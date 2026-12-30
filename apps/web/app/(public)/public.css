@@ -441,10 +441,16 @@
   z-index: 2;
   height: 48px;
   margin-bottom: 10px;
+  transition: z-index 0s linear 0.38s;
 }
 
 .lane-row:last-child {
   margin-bottom: 0;
+}
+
+.lane-row:has(.event-bar:hover, .tailed-event:hover) {
+  z-index: 10;
+  transition: z-index 0s linear 0s;
 }
 
 /* Standard bar: full title fits inside its real calendar span */
@@ -454,6 +460,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: var(--bar-w);
   height: 42px;
   padding: 0 14px 0 10px;
   overflow: clip;
@@ -465,7 +472,7 @@
   font-family: inherit;
   white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.24s ease, width 0.38s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .event-bar:hover {
@@ -473,6 +480,19 @@
   transform: translateY(-2px);
   border-color: var(--ev-color);
   box-shadow: 0 12px 24px rgba(55, 78, 150, 0.16);
+}
+
+.event-bar.is-truncated {
+  z-index: 1;
+  will-change: width, transform;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.24s ease, width 0.38s cubic-bezier(0.16, 1, 0.3, 1), z-index 0s linear 0.38s;
+}
+
+.event-bar.is-truncated:hover,
+.event-bar.is-truncated:focus-visible {
+  z-index: 12;
+  width: var(--bar-expand-w);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.24s ease, width 0.38s cubic-bezier(0.16, 1, 0.3, 1), z-index 0s linear 0s;
 }
 
 .event-bar.selected {
@@ -564,6 +584,11 @@
   border-radius: 999px 0 0 999px;
   background: var(--ev-fill);
   box-shadow: var(--shadow-bar);
+}
+
+.tailed-span-multi {
+  justify-content: flex-end;
+  padding: 0 10px 0 8px;
 }
 
 .tailed-star {
