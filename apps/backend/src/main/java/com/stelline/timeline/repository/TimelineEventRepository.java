@@ -33,7 +33,7 @@ public interface TimelineEventRepository extends JpaRepository<TimelineEvent, Lo
                     SELECT event
                     FROM TimelineEvent event
                     WHERE event.status = :status
-                    ORDER BY event.startsAt ASC NULLS LAST, event.id ASC
+                    ORDER BY event.createdAt DESC, event.id DESC
                     """,
             countQuery = """
                     SELECT COUNT(event)

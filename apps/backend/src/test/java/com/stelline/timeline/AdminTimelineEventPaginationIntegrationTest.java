@@ -131,24 +131,35 @@ class AdminTimelineEventPaginationIntegrationTest {
     }
 
     @Test
-    void ordersByStartsAtAscNullsLastThenIdAsc() {
-        TimelineEvent late = saveEvent("늦은 일정", BASE.plusSeconds(300), TimelineEventStatus.DRAFT);
-        TimelineEvent nullFirst = saveEvent("날짜 없음 1", null, TimelineEventStatus.DRAFT);
-        TimelineEvent early = saveEvent("빠른 일정", BASE.plusSeconds(100), TimelineEventStatus.DRAFT);
-        TimelineEvent nullSecond = saveEvent("날짜 없음 2", null, TimelineEventStatus.DRAFT);
+    void ordersByCreatedAtDescThenIdDesc() {
+        TimelineEvent oldest = saveEvent("가장 오래된 일정", BASE.plusSeconds(100), TimelineEventStatus.DRAFT);
+        TimelineEvent tieFirst = saveEvent("동시 생성 1", BASE.plusSeconds(300), TimelineEventStatus.DRAFT);
+        TimelineEvent tieSecond = saveEvent("동시 생성 2", BASE.plusSeconds(200), TimelineEventStatus.DRAFT);
+        TimelineEvent newest = saveEvent("가장 최근 일정", null, TimelineEventStatus.DRAFT);
+
+        updateCreatedAt(oldest, BASE.plusSeconds(100));
+        updateCreatedAt(tieFirst, BASE.plusSeconds(200));
+        updateCreatedAt(tieSecond, BASE.plusSeconds(200));
+        updateCreatedAt(newest, BASE.plusSeconds(300));
 
         AdminTimelineEventPageResponse response =
                 timelineEventService.findPageForAdmin(TimelineEventStatus.DRAFT, 0, 10);
 
         List<Long> expectedIds = new ArrayList<>(List.of(
-                early.getId(),
-                late.getId(),
-                nullFirst.getId(),
-                nullSecond.getId()
+                newest.getId(),
+                tieSecond.getId(),
+                tieFirst.getId(),
+                oldest.getId()
         ));
         assertThat(response.items())
                 .extracting(item -> item.id())
                 .containsExactlyElementsOf(expectedIds);
+    }
+
+    private void updateCreatedAt(TimelineEvent event, Instant createdAt) {
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                event, "createdAt", createdAt);
+        timelineEventRepository.saveAndFlush(event);
     }
 
     private TimelineEvent saveEvent(
