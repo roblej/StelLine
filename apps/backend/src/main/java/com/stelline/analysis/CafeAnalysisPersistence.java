@@ -78,7 +78,10 @@ public class CafeAnalysisPersistence {
         var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
         var zone = ZoneId.of("Asia/Seoul");
         int count = 0;
-        for (var candidate : TimelineExtraction.validate(output, notice.getSourceTitle() + "\n" + body)) {
+        var referenceTime = notice.getSourcePublishedAt() != null
+                ? notice.getSourcePublishedAt() : notice.getDiscoveredAt();
+        for (var candidate : TimelineExtraction.validate(output,
+                notice.getSourceTitle() + "\n" + body, referenceTime)) {
             boolean represented = existing.stream().anyMatch(event -> event.getStartsAt() != null
                     && candidate.start().atZone(zone).toLocalDate()
                             .equals(event.getStartsAt().atZone(zone).toLocalDate())
@@ -102,7 +105,9 @@ public class CafeAnalysisPersistence {
 
     private void saveCandidates(Notice notice, JsonNode output, String source) {
         var existing = new java.util.ArrayList<>(timeline.findAllByNoticeOrderById(notice));
-        for (var candidate : TimelineExtraction.validate(output, source)) {
+        var referenceTime = notice.getSourcePublishedAt() != null
+                ? notice.getSourcePublishedAt() : notice.getDiscoveredAt();
+        for (var candidate : TimelineExtraction.validate(output, source, referenceTime)) {
             boolean duplicate = existing.stream().anyMatch(event ->
                     candidate.category() == event.getCategory()
                             && candidate.start().equals(event.getStartsAt())
